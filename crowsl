@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# CroWSL command dispatcher. Privileged installation never sources user configuration.
+set -Eeuo pipefail
+CROWSL_SOURCE_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+KIT_DIR=${CROWSL_DIR:-$CROWSL_SOURCE_DIR}
+export CROWSL_ROOT="$KIT_DIR"
+# Global options apply to the requested command, before or after its name.
+# Never interpret arguments following -- (e.g. an agent prompt) as options.
+ASSUME_YES=no
+NON_INTERACTIVE=no
+arguments=()
+literal=no
+for argument in "$@"; do
+  if [[ "$literal" == yes ]]; then arguments+=("$argument"); continue; fi
+  case "$argument" in
+    --yes) ASSUME_YES=yes ;;
+    --non-interactive) NON_INTERACTIVE=yes ;;
+    --) literal=yes; arguments+=("$argument") ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+set -- "${arguments[@]}"
+unset arguments argument literal
+
+if [[ "${1:-}" == install ]]; then
+  shift
+  source "$CROWSL_SOURCE_DIR/lib/install.sh"
+  crowsl_install "$@"
+  exit
+fi
+STATE_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/crowsl
+INSTANCE_DIR=$STATE_DIR/containers
+QUADLET_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd
+WORKSPACE_ROOT=/mnt/agent-workspace
+DEFAULT_IMAGE=localhost/crowsl-pi:0.2.0-pi1.5.2
+DEFAULT_INSTANCE=pi
+NETWORK_PROFILE_DEFAULT=offline
+[[ ! -r "$KIT_DIR/config/crowsl.conf" ]] || source "$KIT_DIR/config/crowsl.conf"
+[[ ! -r "$STATE_DIR/crowsl.conf" ]] || source "$STATE_DIR/crowsl.conf"
+for module in common workspace proxy network_changes network_cli instances images diagnostics doctor_cli certificates onboarding shared_identity crow templates ui agent_setup startup upgrade cli; do
+  source "$KIT_DIR/lib/$module.sh"
+done
+main "$@"

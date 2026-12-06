@@ -1,0 +1,623 @@
+"""Test generated security boundaries and compatibility with host commands stubbed."""
+import os
+import shlex
+import socket
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class InstanceTests(unittest.TestCase):
+    def run_shell(self, body, files=None):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            for name, text in (files or {}).items():
+                path = home / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            setup = f'''
+set -Eeuo pipefail
+KIT_DIR={ROOT}
+STATE_DIR="$HOME/config/crowsl"
+INSTANCE_DIR="$STATE_DIR/containers"
+QUADLET_DIR="$HOME/quadlets"
+WORKSPACE_ROOT="$HOME/workspace"
+DEFAULT_IMAGE=localhost/crowsl-pi:test
+mkdir -p "$INSTANCE_DIR" "$QUADLET_DIR" "$WORKSPACE_ROOT" "$HOME/ca"
+printf trust > "$HOME/ca/ca-certificates.crt"
+for module in common workspace proxy network_changes instances images certificates ui startup; do source "$KIT_DIR/lib/$module.sh"; done
+ca_directory() {{ echo "$HOME/ca"; }}
+resolve_workspace() {{ echo "$WORKSPACE_ROOT"; }}
+systemctl() {{ return 0; }}
+wait_instance_ready() {{ return 0; }}
+ensure_agent_setup() {{ return 0; }}
+prepare_paperclip() {{ return 0; }}
+'''
+            return subprocess.run(['bash', '-c', setup + body], capture_output=True, text=True,
+                                  env=dict(os.environ, HOME=directory, XDG_CONFIG_HOME=directory+'/config',
+                                           XDG_RUNTIME_DIR=directory+'/runtime'))
+
+    def test_shared_configuration_preserves_user_files_and_rejects_directory_symlinks(self):
+        result = self.run_shell('''
+initialize_shared_agent_config
+[[ -s "$STATE_DIR/shared/AGENTS.md" ]]
+: > "$STATE_DIR/shared/AGENTS.md"
+initialize_shared_agent_config
+[[ ! -s "$STATE_DIR/shared/AGENTS.md" ]]
+rm -rf "$STATE_DIR/shared"
+ln -s "$HOME" "$STATE_DIR/shared"
+(initialize_shared_agent_config) && exit 1
+[[ ! -e "$HOME/AGENTS.md" ]]
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_list_shortens_unknown_digest_and_shows_url_column(self):
+        image = 'sha256:' + 'a' * 64
+        result = self.run_shell("""
+all_instances() { printf 'dev\\n'; }
+load_instance() {
+  INSTANCE_IMAGE=IMAGE_ID
+  INSTANCE_WORKSPACE="$WORKSPACE_ROOT/Project A"
+  INSTANCE_NETWORK=codex
+}
+timeout() { printf 'active\\n'; }
+list_instances
+""".replace('IMAGE_ID', shlex.quote(image)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0].split(), ['NAME', 'IMAGE', 'STATUS', 'NETWORK', 'WORKSPACE', 'URL'])
+        self.assertEqual(lines[1], f"{'dev':<14} {image[:19]:<24} {'active':<10} {'codex':<12} {'Project A':<20} -")
+        self.assertTrue(result.stdout.endswith('\n\n'))
+
+    def test_list_uses_saved_variant_and_configured_host_url(self):
+        result = self.run_shell("""
+all_instances() { printf 'dev\\n'; }
+load_instance() {
+  INSTANCE_IMAGE=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  INSTANCE_VARIANT=pi-web
+  INSTANCE_UI_PORT=9876
+  INSTANCE_WORKSPACE="$WORKSPACE_ROOT/Project A"
+  INSTANCE_NETWORK=codex
+}
+timeout() { printf 'inactive\\n'; }
+list_instances
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('pi-web', result.stdout)
+        self.assertIn('inactive', result.stdout)
+        self.assertIn('http://127.0.0.1:9876', result.stdout)
+        self.assertNotIn('sha256:', result.stdout)
+
+    def test_only_pi_web_forwarder_prepares_default_workspace(self):
+        for variant in ('pi-web', 'paperclip', 'pi'):
+            with self.subTest(variant=variant):
+                result = self.run_shell(f"""
+INSTANCE_VARIANT={variant}
+write_ui_unit dev 9876
+cat "$HOME/config/systemd/user/crowsl-ui-dev.service"
+""")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('--prepare-pi-web' in result.stdout, variant == 'pi-web')
+
+    def test_agegr_quadlet_launches_with_the_mounted_workspace_url(self):
+        result = self.run_shell("""
+podman() {
+  [[ "$1 $2" == 'image inspect' && "$*" == *io.crowsl.pi-web* ]]
+  printf 'agegr\\n'
+}
+INSTANCE_NAME=web INSTANCE_IMAGE=sha256:456 INSTANCE_WORKSPACE="$WORKSPACE_ROOT"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_AUTOSTART=no INSTANCE_NETWORK=offline
+INSTANCE_VARIANT=pi-web INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT=18732
+save_instance
+write_quadlet web
+cat "$QUADLET_DIR/crowsl-web.container" "$HOME/config/systemd/user/crowsl-ui-web.service"
+show_ui_endpoint web
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('/usr/local/bin/pi-web --hostname 127.0.0.1 --port 8732 --no-open', result.stdout)
+        self.assertIn('[Quadlet]\nDefaultDependencies=false', result.stdout)
+        self.assertIn('http://127.0.0.1:18732/?cwd=%2Fworkspace', result.stdout)
+        self.assertNotIn('--prepare-pi-web', result.stdout)
+
+    def test_pi_web_url_uses_applied_alias_until_project_change_is_restarted(self):
+        result = self.run_shell('''
+WINDOWS_WORKSPACE='C:/Projects'
+podman() {
+  case "$1 $2 $*" in
+    'image inspect '*io.crowsl.pi-web*) echo agegr ;;
+    'image inspect '*io.crowsl.workspace-alias*) echo 2 ;;
+    'container inspect '*crowsl-web) printf 'CROWSL_WORKSPACE_ALIAS=%s\\n' "$applied_alias" ;;
+    *) return 1 ;;
+  esac
+}
+resolve_workspace() { printf '%s\\n' "$1"; }
+INSTANCE_NAME=web INSTANCE_IMAGE=sha256:456 INSTANCE_WORKSPACE="$WORKSPACE_ROOT/ClientA/Script Rig"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_NETWORK=offline
+INSTANCE_VARIANT=pi-web INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT=18732
+save_instance
+write_quadlet web
+cat "$QUADLET_DIR/crowsl-web.container"
+applied_alias=$(workspace_alias_path "$INSTANCE_WORKSPACE")
+INSTANCE_WORKSPACE="$WORKSPACE_ROOT/ClientB/Script Rig"
+save_instance
+show_ui_endpoint web
+instance_ui_url web inactive
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Environment=CROWSL_WORKSPACE_ALIAS=/pi/0/ClientA~Script+20Rig', result.stdout)
+        self.assertIn('/workspace:rw', result.stdout)
+        old = '18732/?cwd=%2Fpi%2F0%2FClientA~Script%2B20Rig'
+        self.assertIn(old + ' (available while running)', result.stdout)
+        self.assertTrue(result.stdout.endswith(old.replace('ClientA', 'ClientB')))
+
+    def test_image_pinning_accepts_full_bare_and_prefixed_ids(self):
+        digest = '64c50c749b954cef1fdef96622010521a3df4c097234afa8e5e7394dc6e5cd64'
+        for image_id in (digest, 'sha256:' + digest):
+            with self.subTest(image_id=image_id):
+                result = self.run_shell("""
+podman() {
+  if [[ "$1 $2" == 'image inspect' ]]; then printf '%s\\n' IMAGE_ID; fi
+}
+policy() { :; }
+write_quadlet() { :; }
+configure_instance create alpha --image pi --workspace . --profile offline
+load_instance alpha
+[[ "$INSTANCE_IMAGE" == sha256:DIGEST ]]
+[[ "$INSTANCE_VARIANT" == pi ]]
+configure_instance configure alpha --workspace .
+load_instance alpha
+[[ "$INSTANCE_IMAGE" == sha256:DIGEST ]]
+""".replace('IMAGE_ID', shlex.quote(image_id)).replace('DIGEST', digest))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_create_start_flags_are_create_only_and_exclusive(self):
+        base = f'''
+podman() {{ printf '%s\\n' {'a' * 64}; }}
+policy() {{ :; }}
+write_quadlet() {{ :; }}
+configure_instance create alpha --image pi --workspace . --profile offline FLAG
+[[ "$INSTANCE_CREATE_START" == EXPECTED ]]
+'''
+        for flag, expected in (('--start', 'yes'), ('--no-start', 'no')):
+            with self.subTest(flag=flag):
+                result = self.run_shell(base.replace('FLAG', flag).replace('EXPECTED', expected))
+                self.assertEqual(result.returncode, 0, result.stderr)
+        for args in ('--start --no-start', '--start --start'):
+            with self.subTest(args=args):
+                result = self.run_shell(base.replace('FLAG', args))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Supply only one of --start / --no-start', result.stderr)
+        result = self.run_shell(base.replace('FLAG', '--start').replace('EXPECTED', 'yes') +
+                                'configure_instance configure alpha --start\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--start is only valid with create', result.stderr)
+
+    def test_browser_creation_automatically_assigns_distinct_ports(self):
+        for variant, preferred in (('pi-web', 8732), ('paperclip', 3100)):
+            with self.subTest(variant=variant):
+                result = self.run_shell(f'''
+podman() {{ printf '%s\\n' {'a' * 64}; }}
+policy() {{ :; }}
+write_quadlet() {{ :; }}
+configure_instance create alpha --image {variant} --workspace . --profile offline
+load_instance alpha
+first=$INSTANCE_UI_PORT
+(( first >= {preferred} ))
+configure_instance create beta --image {variant} --workspace . --profile offline
+load_instance beta
+[[ "$INSTANCE_UI_PORT" != "$first" ]]
+# Reconfiguration preserves the saved URL without running allocation again.
+select_ui_port() {{ echo unexpected-selection >&2; return 1; }}
+configure_instance configure beta --workspace .
+''')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('unexpected-selection', result.stderr)
+
+    def test_automatic_ui_port_skips_saved_and_live_ports(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            result = self.run_shell(f'select_ui_port alpha {port}', {
+                'config/crowsl/containers/stopped.conf':
+                    f'INSTANCE_UI_PORT={port + 1}\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreaterEqual(int(result.stdout), port + 2)
+
+    def test_automatic_ui_port_prefers_default_and_reports_exhaustion(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        result = self.run_shell(f'select_ui_port alpha {port}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(int(result.stdout), port)
+        result = self.run_shell('select_ui_port alpha 65535', {
+            'config/crowsl/containers/stopped.conf': 'INSTANCE_UI_PORT=65535\n'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('No available UI port', result.stderr)
+
+    def test_explicit_ui_port_is_kept_and_duplicate_rejected(self):
+        body = f'''
+podman() {{ printf '%s\\n' {'a' * 64}; }}
+policy() {{ :; }}
+write_quadlet() {{ :; }}
+select_ui_port() {{ echo unexpected-selection >&2; return 1; }}
+configure_instance create alpha --image pi-web --workspace . --profile offline --ui-port 18732
+load_instance alpha
+[[ "$INSTANCE_UI_PORT" == 18732 ]]
+'''
+        result = self.run_shell(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_shell(body + '''
+configure_instance create beta --image pi-web --workspace . --profile offline --ui-port 18732
+''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('UI port already assigned to alpha', result.stderr)
+        self.assertNotIn('unexpected-selection', result.stderr)
+
+    def test_invalid_image_ids_fail_before_policy_or_instance_writes(self):
+        for image_id in ('', 'sha256:', 'sha256:123', 'a' * 63, 'a' * 65,
+                         'g' * 64, 'sha512:' + 'a' * 64, 'a' * 64 + '\n' + 'b' * 64):
+            with self.subTest(image_id=image_id):
+                result = self.run_shell("""
+podman() {
+  if [[ "$1 $2" == 'image inspect' ]]; then printf '%s\\n' IMAGE_ID; fi
+}
+policy() { echo unexpected-policy; }
+save_instance() { echo unexpected-save; }
+write_quadlet() { echo unexpected-quadlet; }
+configure_instance create alpha --image pi --workspace . --profile offline
+""".replace('IMAGE_ID', shlex.quote(image_id)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('invalid image ID', result.stderr)
+                self.assertNotIn('unexpected-', result.stdout)
+
+    def test_explicit_profile_selection_authorizes_policy_preparation(self):
+        fixture = {'config/crowsl/containers/alpha.conf':
+                   'INSTANCE_IMAGE=sha256:' + 'a' * 64 + '\n'
+                   'INSTANCE_VARIANT=pi\nINSTANCE_POLICY_VERSION=2\n'
+                   'INSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'}
+        result = self.run_shell("""
+resolve_workspace() { echo /workspace; }
+policy_names() { echo openai; }
+policy() { printf 'POLICY:%s\\n' "$*" >&2; }
+save_instance() { :; }
+write_quadlet() { QUADLET_CHANGED=no; }
+configure_instance configure alpha --profile openai
+""", fixture)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('POLICY:prepare --instance alpha --image pi --preset openai --approve', result.stderr)
+        self.assertNotIn('crowsl restart', result.stdout)
+
+    def test_invalid_policy_does_not_offer_approval(self):
+        fixture = {'config/crowsl/containers/alpha.conf':
+                   'INSTANCE_IMAGE=sha256:' + 'a' * 64 + '\n'
+                   'INSTANCE_VARIANT=pi\nINSTANCE_POLICY_VERSION=2\n'
+                   'INSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'}
+        result = self.run_shell("""
+network_container_state() { echo missing; }
+policy() { echo 'Invalid domain rule' >&2; return 2; }
+network_reload alpha
+""", fixture)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn('To approve:', result.stderr)
+
+    def test_restricted_quadlet_only_mounts_own_socket_and_ca_directory(self):
+        result = self.run_shell('''
+INSTANCE_NAME=alpha INSTANCE_IMAGE=sha256:123 INSTANCE_WORKSPACE="$WORKSPACE_ROOT"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_AUTOSTART=no INSTANCE_NETWORK=github-copilot
+INSTANCE_VARIANT=pi INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT=''
+save_instance
+write_quadlet alpha
+cat "$QUADLET_DIR/crowsl-alpha.container"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Network=none', result.stdout)
+        self.assertIn('/crowsl/proxy/alpha:/run/crowsl-proxy:ro', result.stdout)
+        self.assertNotIn('/crowsl/proxy:/', result.stdout)
+        self.assertIn(':/run/crowsl-ca:ro', result.stdout)
+        self.assertIn(':/run/crowsl-shared:ro', result.stdout)
+        self.assertNotIn('/run/crowsl-shared:rw', result.stdout)
+        self.assertIn('NoNewPrivileges=true', result.stdout)
+        self.assertIn('DropCapability=all', result.stdout)
+        self.assertNotIn('PublishPort=', result.stdout)
+
+    def test_missing_legacy_network_field_stays_unrestricted_and_cannot_regenerate(self):
+        result = self.run_shell('load_instance old; echo "$INSTANCE_NETWORK"; write_quadlet old',
+                                {'config/crowsl/containers/old.conf':
+                                 "INSTANCE_IMAGE=localhost/crowsl-pi:base\nINSTANCE_WORKSPACE=/workspace\n"})
+        self.assertEqual(result.stdout.strip(), 'unrestricted')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('explicitly select', result.stderr)
+
+    def test_running_legacy_instance_not_stopped_or_rewritten(self):
+        result = self.run_shell('''
+write_quadlet() { echo 'unexpected mutation'; return 1; }
+service_action start old
+''', {'config/crowsl/containers/old.conf':
+      'INSTANCE_IMAGE=localhost/crowsl-pi:base\nINSTANCE_WORKSPACE=/workspace\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Instance old is already running.', result.stdout)
+        self.assertIn('Pi Terminal is ready.', result.stdout)
+        self.assertIn('NONCOMPLIANT', result.stderr)
+
+    def test_browser_quadlets_keep_state_and_transport_isolated(self):
+        for variant, app_port, host_port, volume, command in (
+            ('pi-web', 8732, 18732, 'pi:/home/node/.pi',
+             'pi-web --host 127.0.0.1 --port 8732'),
+            ('paperclip', 3100, 13100, 'paperclip:/paperclip',
+             'node /app/server/dist-runtime/index.mjs'),
+        ):
+            for network in ('offline', 'github-copilot'):
+                with self.subTest(variant=variant, network=network):
+                    result = self.run_shell(f'''
+INSTANCE_NAME=web INSTANCE_IMAGE=sha256:456 INSTANCE_WORKSPACE="$WORKSPACE_ROOT"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_AUTOSTART=no INSTANCE_NETWORK={network}
+INSTANCE_VARIANT={variant} INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT={host_port}
+save_instance
+write_quadlet web
+cat "$QUADLET_DIR/crowsl-web.container" "$HOME/config/systemd/user/crowsl-ui-web.service"
+''')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    unit = result.stdout
+                    self.assertIn('Network=none', unit)
+                    self.assertIn('UserNS=keep-id', unit)
+                    self.assertIn(f'User={os.getuid()}:{os.getgid()}', unit)
+                    self.assertIn('NoNewPrivileges=true', unit)
+                    self.assertIn('DropCapability=all', unit)
+                    self.assertIn(f'Volume=crowsl-web-{volume}:U', unit)
+                    self.assertIn(':/run/crowsl-ca:ro', unit)
+                    self.assertIn('/crowsl/ui/web:/run/crowsl-ui:rw', unit)
+                    self.assertIn('PartOf=crowsl-web.service', unit)
+                    self.assertIn(f'--instance web --port {host_port}', unit)
+                    self.assertIn(f'Environment=CROWSL_UI_PORT={app_port}', unit)
+                    self.assertIn(f'Exec=/usr/local/bin/crowsl-proxy-entrypoint web -- {command}', unit)
+                    self.assertNotIn('PublishPort=', unit)
+                    self.assertNotIn('[Install]', unit)
+                    if network == 'offline':
+                        self.assertIn('Environment=CROWSL_PROXY_ENABLED=0', unit)
+                        self.assertNotIn('/run/crowsl-proxy', unit)
+                        self.assertNotIn('Environment=HTTPS_PROXY=', unit)
+                    else:
+                        self.assertIn('/crowsl/proxy/web:/run/crowsl-proxy:ro', unit)
+                        self.assertNotIn('/crowsl/proxy:/', unit)
+                        self.assertIn('Environment=HTTPS_PROXY=http://127.0.0.1:3128', unit)
+                    if variant == 'paperclip':
+                        self.assertIn('Environment=HOME=/paperclip', unit)
+                        self.assertIn('Environment=PAPERCLIP_HOME=/paperclip', unit)
+                        self.assertNotIn('/home/node/.pi', unit)
+                        self.assertIn('TimeoutStartSec=600', unit)
+                        self.assertNotIn('TimeoutStartSec=180', unit)
+                    else:
+                        self.assertIn('TimeoutStartSec=180', unit)
+                        self.assertNotIn('TimeoutStartSec=600', unit)
+
+    def test_sdk_volume_is_instance_scoped_and_jvm_proxy_is_online_only(self):
+        for variant in ('pi', 'pi-web', 'paperclip'):
+            for network in ('offline', 'openai'):
+                with self.subTest(variant=variant, network=network):
+                    result = self.run_shell('''
+write_quadlet dev
+[[ "$QUADLET_CHANGED" == yes ]]
+write_quadlet dev
+[[ "$QUADLET_CHANGED" == no ]]
+cat "$QUADLET_DIR/crowsl-dev.container"
+''', {'config/crowsl/containers/dev.conf':
+                        f'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT={variant}\n'
+                        f'INSTANCE_NETWORK={network}\nINSTANCE_POLICY_VERSION=2\n'
+                        'INSTANCE_WORKSPACE=/workspace\n'})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.count('Volume=crowsl-dev-dev:/opt/crowsl-dev:U'), 1)
+                    self.assertIn('Network=none', result.stdout)
+                    self.assertIn('NoNewPrivileges=true', result.stdout)
+                    self.assertIn('DropCapability=all', result.stdout)
+                    self.assertEqual('JDK_JAVA_OPTIONS=' in result.stdout, network != 'offline')
+                    if network != 'offline':
+                        self.assertIn('Environment="JDK_JAVA_OPTIONS=', result.stdout)
+                    if variant == 'paperclip':
+                        self.assertIn('Volume=crowsl-dev-paperclip:/paperclip:U', result.stdout)
+                    else:
+                        self.assertIn('Volume=crowsl-dev-pi:/home/node/.pi:U', result.stdout)
+
+    def test_pending_detects_prepared_but_not_loaded_narrowing(self):
+        result = self.run_shell('''
+mkdir -p "$STATE_DIR/network/active" "$XDG_RUNTIME_DIR/crowsl/policies"
+printf '{"domains":["one.example"]}\\n' > "$STATE_DIR/network/active/alpha.json"
+printf '{"domains":["one.example","two.example"]}\\n' > "$XDG_RUNTIME_DIR/crowsl/policies/alpha.json"
+proxy_policy_pending alpha
+cp "$STATE_DIR/network/active/alpha.json" "$XDG_RUNTIME_DIR/crowsl/policies/alpha.json"
+if proxy_policy_pending alpha; then exit 1; fi
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_save_preserves_custom_settings_and_legacy_backup(self):
+        result = self.run_shell('''
+load_instance old
+INSTANCE_NETWORK=offline INSTANCE_POLICY_VERSION=2
+save_instance
+save_instance
+cat "$(instance_file old)"
+test -f "$STATE_DIR/backups/unversioned/old.conf"
+''', {'config/crowsl/containers/old.conf':
+      'INSTANCE_IMAGE=localhost/crowsl-pi:base\nINSTANCE_WORKSPACE=/workspace\nMY_CUSTOM_FLAG=yes\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count('MY_CUSTOM_FLAG=yes'), 1)
+        self.assertEqual(result.stdout.count('INSTANCE_NETWORK='), 1)
+
+    def test_old_autostart_flag_is_reset_and_quadlet_has_no_boot_target(self):
+        result = self.run_shell('''
+load_instance alpha
+[[ "$INSTANCE_AUTOSTART" == no ]]
+save_instance
+write_quadlet alpha
+[[ "$QUADLET_CHANGED" == yes ]]
+write_quadlet alpha
+[[ "$QUADLET_CHANGED" == no ]]
+cat "$QUADLET_DIR/crowsl-alpha.container"
+cat "$(instance_file alpha)"
+''', {'config/crowsl/containers/alpha.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi\nINSTANCE_AUTOSTART=yes\n',
+      'quadlets/crowsl-alpha.container': '[Install]\nWantedBy=default.target\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('[Install]', result.stdout)
+        self.assertNotIn('WantedBy=', result.stdout)
+        self.assertIn('INSTANCE_AUTOSTART=no', result.stdout)
+
+    def test_single_instance_selection_is_optional_in_noninteractive_mode(self):
+        result = self.run_shell('NON_INTERACTIVE=yes; choose_instance start',
+                                {'config/crowsl/containers/alpha.conf': 'INSTANCE_IMAGE=sha256:123\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'alpha')
+
+    def test_multiple_instances_require_explicit_noninteractive_selection(self):
+        result = self.run_shell('NON_INTERACTIVE=yes; choose_instance start',
+                                {'config/crowsl/containers/alpha.conf': 'INSTANCE_IMAGE=sha256:123\n',
+                                 'config/crowsl/containers/beta.conf': 'INSTANCE_IMAGE=sha256:456\n'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Supply it explicitly', result.stderr)
+        self.assertEqual(result.stdout, '')
+
+    def test_restart_replaces_container_before_start_and_checks_readiness(self):
+        fixture = {'config/crowsl/containers/dev.conf':
+                   'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=pi\n'
+                   'INSTANCE_NETWORK=offline\nINSTANCE_POLICY_VERSION=2\n'
+                   'INSTANCE_WORKSPACE=/workspace\n'}
+        for failure in ('none', 'stop', 'remove', 'start'):
+            with self.subTest(failure=failure):
+                result = self.run_shell('''
+ensure_podman_mount() { :; }
+workspace_check_writable() { :; }
+write_quadlet() { echo definition >> "$HOME/calls"; }
+systemctl() {
+  echo "systemctl $*" >> "$HOME/calls"
+  [[ "$*" != "--user FAILURE crowsl-dev.service" ]]
+}
+podman() {
+  echo "podman $*" >> "$HOME/calls"
+  [[ "$*" == 'rm --ignore -f crowsl-dev' ]] || return 99
+  [[ FAILURE != remove ]]
+}
+finish_instance_start() { echo readiness >> "$HOME/calls"; }
+status=0
+service_action restart dev || status=$?
+cat "$HOME/calls"
+exit "$status"
+'''.replace('FAILURE', failure), fixture)
+                expected = ['definition', 'systemctl --user daemon-reload',
+                            'systemctl --user stop crowsl-dev.service']
+                if failure != 'stop':
+                    expected.append('podman rm --ignore -f crowsl-dev')
+                    if failure != 'remove':
+                        expected.append('systemctl --user start crowsl-dev.service')
+                        if failure != 'start':
+                            expected.append('readiness')
+                calls = [line for line in result.stdout.splitlines()
+                         if not line.startswith('Starting instance')]
+                self.assertEqual(calls, expected)
+                self.assertEqual(result.returncode == 0, failure == 'none', result.stderr)
+
+    def test_workspace_write_probe_cleans_up_and_blocks_start_on_failure(self):
+        result = self.run_shell('''
+mkdir -p "$WORKSPACE_ROOT/project"
+workspace_check_writable "$WORKSPACE_ROOT/project"
+[[ -z "$(ls -A "$WORKSPACE_ROOT/project")" ]]
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_shell('''
+ensure_podman_mount() { :; }
+mktemp() { return 1; }
+systemctl() { [[ "$*" == *is-active* ]] && return 3; echo unexpected; }
+service_action start dev
+''', {'config/crowsl/containers/dev.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi\n'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cannot write to instance workspace', result.stderr)
+        self.assertNotIn('unexpected', result.stdout)
+
+    def test_workspace_write_probe_reports_cleanup_failure(self):
+        result = self.run_shell('''
+rm() { return 1; }
+workspace_check_writable "$WORKSPACE_ROOT"
+''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cannot remove workspace check file', result.stderr)
+
+    def test_browser_start_prints_url_without_enabling_generated_unit(self):
+        result = self.run_shell('''
+systemctl() {
+  if [[ "$*" == '--user is-active --quiet crowsl-web.service' ]]; then return 3; fi
+  printf '%s\\n' "$*" >> "$HOME/calls"
+}
+ensure_podman_mount() { :; }
+workspace_check_writable() { :; }
+service_action start web
+cat "$HOME/calls"
+''', {'config/crowsl/containers/web.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi-web\nINSTANCE_UI_PORT=8732\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Pi WebUI URL: http://127.0.0.1:8732', result.stdout)
+        self.assertIn('--user start crowsl-web.service', result.stdout)
+        self.assertNotIn('--user enable', result.stdout)
+
+    def test_start_feedback_for_each_image_and_repeated_start(self):
+        for variant, label, port in (('pi', 'Pi Terminal', ''), ('pi-web', 'Pi WebUI', '8732'),
+                                     ('paperclip', 'Paperclip', '3100')):
+            with self.subTest(variant=variant):
+                result = self.run_shell('''
+systemctl() {
+  if [[ "$*" == *is-active* && ! -f "$HOME/started" ]]; then return 3; fi
+  if [[ "$*" == '--user start crowsl-dev.service' ]]; then touch "$HOME/started"; fi
+}
+ensure_podman_mount() { :; }
+workspace_check_writable() { :; }
+service_action start dev
+service_action start dev
+''', {'config/crowsl/containers/dev.conf':
+                       f'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT={variant}\n'
+                       f'INSTANCE_UI_PORT={port}\nINSTANCE_NETWORK=offline\n'
+                       'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\n'})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr.count('Starting instance dev ...'), 1)
+                self.assertIn('Instance dev is already running.', result.stdout)
+                self.assertEqual(result.stderr.count(f'Waiting for {label}.'), 2)
+                self.assertEqual(result.stdout.count(f'{label} is ready.'), 2)
+                self.assertEqual(' URL: ' in result.stdout, bool(port))
+                self.assertNotIn('doctor', result.stdout)
+
+    def test_timeout_failure_and_interrupted_feedback(self):
+        for code in (1, 2, 130):
+            with self.subTest(code=code):
+                result = self.run_shell(f'''
+load_instance dev
+wait_instance_ready() {{ return {code}; }}
+finish_instance_start dev
+''', {'config/crowsl/containers/dev.conf':
+                       'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=paperclip\n'
+                       'INSTANCE_UI_PORT=3100\nINSTANCE_NETWORK=offline\n'})
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertNotIn('Paperclip is ready.', result.stdout)
+                if code == 130:
+                    self.assertNotIn(' URL: ', result.stdout)
+                    continue
+                self.assertIn('(available once ready)', result.stdout)
+                self.assertIn('Run crowsl doctor dev to investigate.', result.stdout)
+                if code == 1:
+                    self.assertIn('Paperclip was not ready after 120 seconds. '
+                                  'The instance remains running.', result.stdout)
+                else:
+                    self.assertIn('stopped or failed', result.stdout)
+                    self.assertNotIn('remains running', result.stdout)
+
+    def test_policy_names_decode_json(self):
+        result = self.run_shell('policy() { echo \'["github-copilot", "offline"]\'; }; policy_names')
+        self.assertEqual(result.stdout.splitlines(), ['github-copilot', 'offline'])
+
+
+if __name__ == '__main__':
+    unittest.main()

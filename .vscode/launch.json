@@ -1,0 +1,48 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "CroWSL: debug Bash CLI help (optional Bash Debug extension)",
+      "type": "bashdb",
+      "request": "launch",
+      "program": "${workspaceFolder}/crowsl",
+      "args": [
+        "--help"
+      ],
+      "cwd": "${workspaceFolder}",
+      "terminalKind": "integrated",
+      "pathBash": "/bin/bash",
+      "trace": false
+    },
+    {
+      "name": "CroWSL: debug unit tests (Python only)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "unittest",
+      "args": [
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "PYTHONWARNINGS": "error::ResourceWarning"
+      }
+    },
+    {
+      "name": "CroWSL: debug release packager",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/package.py",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ]
+}

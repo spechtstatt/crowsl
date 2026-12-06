@@ -1,0 +1,18 @@
+# Candidate domain inventory; NOT an enforced security policy.
+# Check provider documentation and network logs before production use.
+api.githubcopilot.com
+*.githubcopilot.com
+*.business.githubcopilot.com
+*.enterprise.githubcopilot.com
+*.individual.githubcopilot.com
+copilot-proxy.githubusercontent.com
+origin-tracker.githubusercontent.com
+github.githubassets.com
+avatars.githubusercontent.com
+default.exp-tas.com
+
+# GitHub authentication and downloads
+github.com
+api.github.com
+objects.githubusercontent.com
+registry.npmjs.org

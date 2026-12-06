@@ -1,0 +1,11 @@
+# Reference only; use crowsl create NAME --image pi --network github-copilot --workspace YourProject
+# Newly created instances pin the selected image ID.
+INSTANCE_IMAGE=localhost/crowsl-pi:0.2.0-pi1.5.2
+INSTANCE_VARIANT=pi
+INSTANCE_WORKSPACE=/mnt/agent-workspace/YourProject
+INSTANCE_NETWORK=github-copilot
+INSTANCE_POLICY_VERSION=2
+INSTANCE_UI_PORT=''
+INSTANCE_PORTS=''
+INSTANCE_VOLUMES=''
+INSTANCE_AUTOSTART=no

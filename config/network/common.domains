@@ -1,0 +1,87 @@
+# Development baseline for every online instance. HTTPS CONNECT only.
+# Exact hosts, including installer redirects; no wildcard cloud/CDN access.
+# Registry/download hosts may accept uploads or host arbitrary user content.
+# These are candidate rules, NOT evidence of live ecosystem validation.
+
+# Shared source archives, release binaries and version-manager scripts
+# https://docs.github.com/en/rest/releases/assets
+# Used by uv/Python standalone, Bun, Deno, Temurin and Gradle releases.
+github.com
+api.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+codeload.github.com
+
+# Node.js / npm / Yarn / Bun / Deno / JSR
+nodejs.org
+registry.npmjs.org
+registry.yarnpkg.com
+bun.sh
+deno.land
+dl.deno.land
+jsr.io
+npm.jsr.io
+
+# Python: uv bootstrap, PyPI metadata and distributions
+# https://docs.astral.sh/uv/guides/install-python/
+astral.sh
+pypi.org
+files.pythonhosted.org
+www.python.org
+
+# .NET SDK installer, redirects, SDK feeds and NuGet v3/CDN/auditing
+# https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-install-script
+# https://github.com/NuGet/NuGetGallery/discussions/10313
+dot.net
+aka.ms
+builds.dotnet.microsoft.com
+ci.dot.net
+dotnetcli.blob.core.windows.net
+api.nuget.org
+www.nuget.org
+globalcdn.nuget.org
+data.nuget.org
+azuresearch-usnc.nuget.org
+azuresearch-ussc.nuget.org
+
+# Rust toolchains and crates (sparse registry)
+# https://rust-lang.github.io/rustup/environment-variables.html
+sh.rustup.rs
+static.rust-lang.org
+crates.io
+index.crates.io
+static.crates.io
+
+# Go SDKs, module proxy and checksum database
+# https://go.dev/ref/mod
+# storage.googleapis.com is a shared-content host used by module redirects.
+go.dev
+dl.google.com
+proxy.golang.org
+sum.golang.org
+storage.googleapis.com
+
+# JVM: Temurin/OpenJDK archives, Maven Central and Gradle wrappers/plugins
+# https://api.adoptium.net/
+api.adoptium.net
+download.java.net
+repo.maven.apache.org
+repo1.maven.org
+services.gradle.org
+downloads.gradle.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
+repo.gradle.org
+downloads.apache.org
+dlcdn.apache.org
+archive.apache.org
+
+# System repository downloads (HTTPS only; does NOT grant APT privileges).
+# Bundled images use Debian, not Ubuntu. WSL host APT is outside this policy.
+deb.debian.org
+security.debian.org
+archive.ubuntu.com
+security.ubuntu.com
+ports.ubuntu.com
+packages.microsoft.com

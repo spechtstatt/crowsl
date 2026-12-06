@@ -1,0 +1,52 @@
+FROM docker.io/library/node:24.11.1-trixie-slim@sha256:4623e8ac1eb5f35b0a91b85424283c1b97a416a77375dfa6a2e9bfb0b2c351c9
+ARG PI_VERSION=1.5.2
+ARG UV_VERSION=0.13.9
+ARG USER_UID=1000
+ARG USER_GID=1000
+LABEL io.crowsl.managed="true" io.crowsl.variant="pi" io.crowsl.workspace-alias="2" org.opencontainers.image.version="1.5.2"
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl socat util-linux fd-find ripgrep tini \
+    build-essential clang cmake ninja-build gdb pkg-config python3 python3-dev python3-venv \
+    libssl-dev libffi-dev zlib1g-dev libbz2-dev liblzma-dev libreadline-dev libsqlite3-dev \
+    libicu76 libgssapi-krb5-2 tzdata unzip zip xz-utils \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd && rm -rf /var/lib/apt/lists/*
+# Host trust is a build secret, never COPY'd into a distributable image layer.
+RUN --mount=type=secret,id=host_ca,required=true \
+    NODE_EXTRA_CA_CERTS=/run/secrets/host_ca npm install -g "@earendil-works/pi-coding-agent@${PI_VERSION}"
+# Bootstrap uv once; SDKs remain opt-in and user-managed at runtime.
+RUN --mount=type=secret,id=host_ca,required=true \
+    python3 -m venv /opt/crowsl-uv \
+    && /opt/crowsl-uv/bin/pip --cert /run/secrets/host_ca install --no-cache-dir "uv==${UV_VERSION}" \
+    && ln -s /opt/crowsl-uv/bin/uv /usr/local/bin/uv \
+    && ln -s /opt/crowsl-uv/bin/uvx /usr/local/bin/uvx
+COPY development/AGENTS.md /AGENTS.md
+COPY development/README.md /usr/local/share/crowsl/development.md
+COPY development/java-trust.py /usr/local/bin/crowsl-java-trust
+COPY pi/proxy-entrypoint.sh /usr/local/bin/crowsl-proxy-entrypoint
+COPY pi/crowsl-shared-instructions.mjs /usr/local/lib/crowsl/crowsl-shared-instructions.mjs
+# Shared configuration is optional and lower precedence than instance/user settings.
+RUN git config --system --add include.path /run/crowsl-shared/.gitconfig
+RUN groupmod --non-unique --gid "$USER_GID" node && usermod --non-unique --uid "$USER_UID" --gid "$USER_GID" node \
+    && chmod 755 /usr/local/bin/crowsl-proxy-entrypoint /usr/local/bin/crowsl-java-trust && mkdir -p /workspace /home/node/.pi /home/node/.config /opt/crowsl-dev /pi \
+    && ln -s .pi/gitconfig /home/node/.gitconfig && ln -s ../.pi/git /home/node/.config/git \
+    && chown -R node:node /workspace /home/node /opt/crowsl-dev /pi && chmod 700 /pi
+ENV HOME=/home/node CURL_CA_BUNDLE=/run/crowsl-ca/ca-certificates.crt SSL_CERT_FILE=/run/crowsl-ca/ca-certificates.crt NODE_EXTRA_CA_CERTS=/run/crowsl-ca/ca-certificates.crt NODE_USE_ENV_PROXY=1
+# One persistent, per-instance prefix shared by all bundled image variants.
+ENV CROWSL_DEV_HOME=/opt/crowsl-dev \
+    XDG_DATA_HOME=/opt/crowsl-dev/share XDG_CACHE_HOME=/opt/crowsl-dev/cache \
+    UV_PYTHON_INSTALL_DIR=/opt/crowsl-dev/python UV_TOOL_DIR=/opt/crowsl-dev/uv/tools UV_TOOL_BIN_DIR=/opt/crowsl-dev/bin \
+    DOTNET_ROOT=/opt/crowsl-dev/dotnet DOTNET_CLI_HOME=/opt/crowsl-dev/dotnet-home NUGET_PACKAGES=/opt/crowsl-dev/nuget \
+    CARGO_HOME=/opt/crowsl-dev/cargo RUSTUP_HOME=/opt/crowsl-dev/rustup \
+    GOPATH=/opt/crowsl-dev/gopath GOMODCACHE=/opt/crowsl-dev/cache/go-mod \
+    JAVA_HOME=/opt/crowsl-dev/java GRADLE_USER_HOME=/opt/crowsl-dev/gradle \
+    MAVEN_OPTS="-Dmaven.repo.local=/opt/crowsl-dev/maven/repository" \
+    BUN_INSTALL=/opt/crowsl-dev/bun DENO_INSTALL=/opt/crowsl-dev/deno DENO_DIR=/opt/crowsl-dev/cache/deno \
+    NPM_CONFIG_PREFIX=/opt/crowsl-dev/npm NPM_CONFIG_CACHE=/opt/crowsl-dev/cache/npm \
+    NPM_CONFIG_CAFILE=/run/crowsl-ca/ca-certificates.crt \
+    CARGO_HTTP_CAINFO=/run/crowsl-ca/ca-certificates.crt \
+    PIP_CERT=/run/crowsl-ca/ca-certificates.crt UV_NATIVE_TLS=true \
+    JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/opt/crowsl-dev/java-cacerts -Djavax.net.ssl.trustStorePassword=changeit" \
+    PATH=/opt/crowsl-dev/bin:/opt/crowsl-dev/node/bin:/opt/crowsl-dev/npm/bin:/opt/crowsl-dev/dotnet:/opt/crowsl-dev/cargo/bin:/opt/crowsl-dev/go/bin:/opt/crowsl-dev/gopath/bin:/opt/crowsl-dev/java/bin:/opt/crowsl-dev/maven/bin:/opt/crowsl-dev/bun/bin:/opt/crowsl-dev/deno/bin:${PATH}
+USER node
+WORKDIR /workspace
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+CMD ["sleep", "infinity"]

@@ -1,0 +1,7 @@
+{
+  "name": "crowsl-pi-web",
+  "private": true,
+  "dependencies": {
+    "@agegr/pi-web": "0.21.0"
+  }
+}

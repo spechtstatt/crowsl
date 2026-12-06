@@ -1,0 +1,21 @@
+# Generated release artifacts (built from install-manifest.txt).
+/dist/
+
+# Python caches and local environments.
+__pycache__/
+*.py[cod]
+/.venv/
+/venv/
+
+# Local secrets/configuration; examples stay eligible for version control.
+.env
+.env.*
+!.env.example
+test-config.json
+
+# OS/editor temporary files. Shared .vscode configurations are intentionally tracked.
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

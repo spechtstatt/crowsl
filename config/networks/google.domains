@@ -1,0 +1,7 @@
+# Candidate domain inventory; NOT an enforced security policy.
+# Check provider documentation and network logs before production use.
+generativelanguage.googleapis.com
+aiplatform.googleapis.com
+accounts.google.com
+oauth2.googleapis.com
+cloudcode-pa.googleapis.com

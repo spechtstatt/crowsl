@@ -1,0 +1,11 @@
+# Reference only; use crowsl create NAME --image paperclip --network github-copilot --workspace YourProject
+# Newly created instances pin the selected image ID. Paperclip is experimental.
+INSTANCE_IMAGE=localhost/crowsl-paperclip:2026.1106.0
+INSTANCE_VARIANT=paperclip
+INSTANCE_WORKSPACE=/mnt/agent-workspace/YourProject
+INSTANCE_NETWORK=github-copilot
+INSTANCE_POLICY_VERSION=2
+INSTANCE_UI_PORT='3100'
+INSTANCE_PORTS=''
+INSTANCE_VOLUMES=''
+INSTANCE_AUTOSTART=no

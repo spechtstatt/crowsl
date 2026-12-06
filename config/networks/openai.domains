@@ -1,0 +1,8 @@
+# Candidate domain inventory; NOT an enforced security policy.
+# Check provider documentation and network logs before production use.
+api.openai.com
+chatgpt.com
+auth.openai.com
+platform.openai.com
+*.oaistatic.com
+*.oaiusercontent.com

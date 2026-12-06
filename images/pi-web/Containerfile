@@ -1,0 +1,15 @@
+ARG PI_BASE=localhost/crowsl-pi:0.2.0-pi1.5.2
+FROM ${PI_BASE}
+LABEL io.crowsl.managed="true" io.crowsl.variant="pi-web" io.crowsl.pi-web="agegr" org.opencontainers.image.version="0.21.0" org.opencontainers.image.source="https://github.com/agegr/pi-web"
+USER root
+COPY pi-web/package.json pi-web/package-lock.json /opt/crowsl-pi-web/
+RUN --mount=type=secret,id=host_ca,required=true \
+    NODE_EXTRA_CA_CERTS=/run/secrets/host_ca npm ci --prefix /opt/crowsl-pi-web \
+      --cafile /run/secrets/host_ca --cache /tmp/crowsl-pi-web-npm --no-audit --no-fund \
+    && rm -rf /tmp/crowsl-pi-web-npm \
+    && chown node:node /opt/crowsl-pi-web/node_modules/@agegr/pi-web/.next \
+    && ln -sf /opt/crowsl-pi-web/node_modules/.bin/pi /usr/local/bin/pi \
+    && ln -s /opt/crowsl-pi-web/node_modules/.bin/pi-web /usr/local/bin/pi-web
+ENV CROWSL_UI_PORT=8732 PI_WEB_SKIP_VERSION_CHECK=1
+USER node
+CMD ["/usr/local/bin/pi-web", "--hostname", "127.0.0.1", "--port", "8732", "--no-open"]

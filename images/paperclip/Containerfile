@@ -1,0 +1,26 @@
+# Experimental prebuilt integration. Pin the multi-architecture release index;
+# keep the complete app and provider artifacts (not only the JS entrypoint).
+ARG PI_BASE=localhost/crowsl-pi:0.2.0-pi1.5.2
+FROM ghcr.io/paperclipai/paperclip:2026.1106.0@sha256:d6584f05cf57a4b26c117eb083725f18c1fe69ddafa7d16c9f8cce83f6fa17da AS paperclip
+
+# Reuse Pi, host UID/GID mapping, trust settings and the supervised entrypoint.
+# Both runtimes use Debian trixie and Node 24; do not inherit upstream's entrypoint,
+# which performs runtime UID remapping and assumes a different network setup.
+FROM ${PI_BASE}
+LABEL io.crowsl.managed="true" io.crowsl.variant="paperclip" org.opencontainers.image.version="v2026.1106.0" org.opencontainers.image.revision="d69631b01b9c658f80bf8bed389863dce82643e1"
+USER root
+RUN mkdir -p /paperclip && chown node:node /paperclip
+COPY --chown=node:node --from=paperclip /app /app
+COPY --from=paperclip /opt/paperclip-runner /opt/paperclip-runner
+COPY --chmod=755 paperclip/start.sh /usr/local/bin/crowsl-paperclip-start
+ENV HOME=/paperclip PAPERCLIP_HOME=/paperclip PAPERCLIP_INSTANCE_ID=default HOST=127.0.0.1 PORT=3100 SERVE_UI=true PAPERCLIP_DEPLOYMENT_MODE=local_trusted PAPERCLIP_DEPLOYMENT_EXPOSURE=private PAPERCLIP_MIGRATION_AUTO_APPLY=true PAPERCLIP_MIGRATION_PROMPT=never CROWSL_UI_PORT=3100 NODE_ENV=production
+ENV PAPERCLIP_RUNNER_REMOTE_PROVIDER_PACK_PATH=/opt/paperclip-runner/provider-pack
+USER node
+WORKDIR /app
+# Fail closed for missing/unreadable release artifacts, without starting the app
+# or initializing persistent data during the image build.
+RUN test -r server/dist-runtime/index.mjs \
+    && test -r /opt/paperclip-runner/provider-pack/provider-pack.json \
+    && node --check server/dist-runtime/index.mjs
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/crowsl-paperclip-start"]
+CMD ["node", "/app/server/dist-runtime/index.mjs"]

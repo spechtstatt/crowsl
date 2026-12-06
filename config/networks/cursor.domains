@@ -1,0 +1,6 @@
+# Candidate domain inventory; NOT an enforced security policy.
+# Check provider documentation and network logs before production use.
+api2.cursor.sh
+*.cursor.sh
+cursor.com
+*.cursor.com

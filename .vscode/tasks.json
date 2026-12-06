@@ -1,0 +1,24 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CroWSL: tests and Bash syntax",
+      "type": "process",
+      "command": "bash",
+      "args": ["tests/run.sh"],
+      "options": {"cwd": "${workspaceFolder}", "env": {"PYTHONWARNINGS": "error::ResourceWarning"}},
+      "group": {"kind": "test", "isDefault": true},
+      "problemMatcher": []
+    },
+    {
+      "label": "CroWSL: package release",
+      "type": "process",
+      "command": "python3",
+      "windows": {"command": "python"},
+      "args": ["scripts/package.py"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "group": {"kind": "build", "isDefault": true},
+      "problemMatcher": []
+    }
+  ]
+}

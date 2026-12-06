@@ -1,0 +1,12 @@
+{
+  "packagesDirectory": "C:\\WSL\\crowsl",
+  "templatesDirectory": "C:\\WSL\\templates",
+  "instancesDirectory": "C:\\WSL\\instances",
+  "workspaceDirectory": "C:\\WSL\\tests\\workspaces",
+  "imageCacheDirectory": "C:\\WSL\\crowsl\\image-cache",
+  "reportsDirectory": "C:\\WSL\\tests\\reports",
+  "ubuntuImage": "",
+  "ubuntuImageSha256": "",
+  "ubuntuUser": "",
+  "sourceDirectory": ""
+}

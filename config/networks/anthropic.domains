@@ -1,0 +1,7 @@
+# Candidate domain inventory; NOT an enforced security policy.
+# Check provider documentation and network logs before production use.
+api.anthropic.com
+claude.ai
+console.anthropic.com
+statsig.anthropic.com
+sentry.io
