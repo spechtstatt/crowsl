@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Includes the approval wait; never cancel a publishing run in progress.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'spechtstatt/crowsl' &&
+      github.actor == 'spechtstatt' &&
+      github.triggering_actor == 'spechtstatt' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate version and reject existing tags/releases
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_release.py
+      - name: Run host-safe tests and syntax checks
+        run: bash tests/run.sh
+      - name: Build standard and test distributions
+        run: python3 scripts/package.py
+      - name: Store release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-candidate
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Summarize candidate for approval
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "## Release candidate v$VERSION"
+            echo "Commit: $GITHUB_SHA"
+            echo 'Host-safe tests and packaging passed. Review test logs for skipped checks.'
+            echo 'This does not validate real Windows/WSL/Podman workflows.'
+            echo 'Inspect the release-candidate artifact before approving the publish job.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish v${{ needs.build.outputs.version }}
+    needs: build
+    if: >-
+      github.repository == 'spechtstatt/crowsl' &&
+      github.actor == 'spechtstatt' &&
+      github.triggering_actor == 'spechtstatt' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-candidate
+          path: dist
+      - name: Recheck availability after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_release.py
+      - name: Verify checksums and create a new tag and prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd dist
+          sha256sum --check -- *.zip.sha256
+          cd ..
+          tag="v$VERSION"
+          # Creating a ref fails if it exists. Never force-push or reuse a tag.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Alpha release built from commit $GITHUB_SHA.
+
+          Includes standard and test-edition ZIPs with SHA-256 checksums.
+          Host-safe CI tests do not establish Windows/WSL/Podman acceptance.
+          See [validation status](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/status.md).
+          EOF
+          # Upload to a draft first so a failed upload cannot publish incomplete assets.
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --prerelease --title "CroWSL $tag (alpha)" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" dist/*.zip dist/*.zip.sha256
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

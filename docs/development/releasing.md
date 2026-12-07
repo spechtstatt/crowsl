@@ -63,3 +63,37 @@ See [current readiness](../status.md) and [security boundaries](../architecture.
 - Use read-only default CI permissions, pin third-party actions and do not expose release secrets to forks.
 - Publish generated archives/checksums as release assets, not tracked source. Label alpha releases
   appropriately and link their precise validation status.
+
+## Manual GitHub release workflow
+
+The **Release** workflow reads `VERSION` from the exact `main` commit selected when the run starts.
+There is no version input and no automatic increment or source commit. Merge a version bump through
+an ordinary PR first. Only `spechtstatt` may start or rerun a release; runs on other refs are skipped.
+
+1. Open **Actions → Release → Run workflow**, selecting `main`.
+2. The workflow rejects an existing `vVERSION` tag or release, runs `bash tests/run.sh`, and builds
+   the standard and test-edition ZIPs/checksums. Inspect test logs (including skips), the commit SHA
+   in the run summary and the `release-candidate` artifact. Passing host-safe CI is not target acceptance.
+3. The publish job waits for the protected **release** environment. As `spechtstatt`, choose
+   **Review deployments → Approve and deploy** only after reviewing the candidate and target evidence.
+4. After approval, it checks availability again, verifies the downloaded checksums and creates a new
+   tag at the tested commit, then uploads assets to a draft before publishing an **alpha prerelease**.
+   Moving `main` during the approval wait does not change the selected commit or candidate assets.
+
+Repository configuration (not encoded by workflow YAML): the `release` environment must require
+`spechtstatt` as its sole reviewer, allow self-review for this solo-maintainer workflow, disallow
+administrator bypass and permit only the `main` branch (not tags). The publish job uses the ephemeral
+`GITHUB_TOKEN` with `contents: write`; no personal access token or repository secret is required.
+The `protect-release-tags` ruleset blocks updates and deletions of `v*` tags without bypasses;
+creation remains available to the owner and the approved publishing job. Keep write access limited to the owner: an environment gate protects jobs that reference it, not every
+possible API client or workflow. Reassess release authorization before granting collaborators write access.
+
+Release runs share a concurrency group, including the approval wait. GitHub may replace a pending run
+with a newer one; it does not cancel an in-progress publish. No existing tag, release or asset is overwritten.
+If publication fails after tag creation, the tag (and possibly a draft release) remains intentionally;
+a normal rerun refuses that version. Inspect the failed run and recover manually rather than deleting or
+retargeting published references. Candidate artifacts expire after seven days; reject an expired pending
+run and start a fresh run if it has not created a tag. Do not approve stale candidates blindly.
+
+Release notes currently identify the commit, assets and validation limits. A maintained changelog is a
+separate development change; this workflow does not invent changelog entries or use AI during publication.
