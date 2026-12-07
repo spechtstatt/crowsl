@@ -55,11 +55,14 @@ class CliTests(unittest.TestCase):
         ):
             with self.subTest(signature=signature):
                 self.assertIn('  ' + signature + '\n' + ' ' * 29 + description, result.stdout)
-        for description in ('Install/upgrade application files', 'Guided first-time sandbox setup',
-                            'Start an instance', 'Print installed CroWSL version'):
-            line = next(line for line in result.stdout.splitlines() if description in line)
-            self.assertEqual(line.index(description), 29)
-        self.assertIn('Guided first-time sandbox setup (safe to rerun)', result.stdout)
+        for signature, description in (
+            ('install --source DIR', 'Install/upgrade application files from a local directory'),
+            ('crow', 'Guided first-time sandbox setup (safe to rerun)'),
+            ('start [NAME|--all]', 'Start one or all instances'),
+            ('version', 'Print installed CroWSL version'),
+        ):
+            with self.subTest(signature=signature):
+                self.assertIn(f'  {signature:<27}{description}', result.stdout.splitlines())
         self.assertIn('  -h, --help                 Show help\n\nGlobal options', result.stdout)
         self.assertTrue(result.stdout.endswith('scripts must supply the missing values.\n\n'))
 
