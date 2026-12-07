@@ -77,7 +77,9 @@ an ordinary PR first. Only `spechtstatt` may start or rerun a release; runs on o
 3. The publish job waits for the protected **release** environment. As `spechtstatt`, choose
    **Review deployments → Approve and deploy** only after reviewing the candidate and target evidence.
 4. After approval, it checks availability again, verifies the downloaded checksums and creates a new
-   tag at the tested commit, then uploads assets to a draft before publishing an **alpha prerelease**.
+   tag at the tested commit, then uploads assets to a draft before publishing a **normal GitHub release labeled alpha**. The GitHub prerelease flag stays off,
+   and publication marks it as latest so `/releases/latest` selects it. The alpha label still describes
+   product maturity; publication does not establish target validation.
    Moving `main` during the approval wait does not change the selected commit or candidate assets.
 
 Repository configuration (not encoded by workflow YAML): the `release` environment must require
