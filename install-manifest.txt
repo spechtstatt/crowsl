@@ -1,7 +1,7 @@
 # CroWSL runtime files; repository-relative, deterministic. Tests are not installed.
 LICENSE
-THIRD_PARTY_NOTICES.md
 README.md
+THIRD_PARTY_NOTICES.md
 VERSION
 config/crowsl.conf
 config/instances/paperclip.conf.example
