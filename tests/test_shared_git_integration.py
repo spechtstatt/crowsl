@@ -37,19 +37,20 @@ class SharedGitIntegrationTests(unittest.TestCase):
                 (path / '.config/git').symlink_to('../.pi/git', target_is_directory=True)
                 return path
 
+            # Do not let the source checkout's local Git config override the fixture.
             first = home('first')
             env = dict(os.environ, HOME=str(first), XDG_CONFIG_HOME=str(first / '.config'),
                        GIT_CONFIG_SYSTEM=str(system))
             env.pop('GIT_CONFIG_GLOBAL', None)
-            subprocess.run(['git', 'config', '--global', 'user.name', 'instance'], env=env, check=True)
+            subprocess.run(['git', 'config', '--global', 'user.name', 'instance'], cwd=root, env=env, check=True)
             self.assertTrue((persistent / 'gitconfig').is_file())
             second = home('second')
             env.update(HOME=str(second), XDG_CONFIG_HOME=str(second / '.config'))
-            result = subprocess.run(['git', 'config', '--get', 'user.name'], env=env,
+            result = subprocess.run(['git', 'config', '--get', 'user.name'], cwd=root, env=env,
                                     text=True, capture_output=True, check=True)
             self.assertEqual(result.stdout.strip(), 'instance')
-            subprocess.run(['git', 'config', '--global', '--unset', 'user.name'], env=env, check=True)
-            result = subprocess.run(['git', 'config', '--get', 'user.name'], env=env,
+            subprocess.run(['git', 'config', '--global', '--unset', 'user.name'], cwd=root, env=env, check=True)
+            result = subprocess.run(['git', 'config', '--get', 'user.name'], cwd=root, env=env,
                                     text=True, capture_output=True, check=True)
             self.assertEqual(result.stdout.strip(), 'shared')
 
