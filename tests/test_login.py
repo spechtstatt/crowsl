@@ -23,7 +23,8 @@ class LoginTests(unittest.TestCase):
         (self.prefix / 'VERSION').write_text('0.2.7\n')
         self.hook = self.root / 'crowsl.sh'
         self.hook.symlink_to(self.prefix / 'provisioning/login.sh')
-        self.env = dict(os.environ, HOME=str(self.root), CROWSL_DIR='/nonexistent')
+        self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / '.config'),
+                        CROWSL_DIR='/nonexistent')
         # Login must not execute application/user configuration.
         config = self.root / '.config/crowsl'
         config.mkdir(parents=True)
