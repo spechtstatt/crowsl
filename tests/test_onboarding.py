@@ -279,14 +279,14 @@ KIT_DIR="$PWD"
 selected=$(choose_network)
 profile_info describe --preset "$selected" --instance dev
 echo "$selected" >> "$CALLS"
-''', b'Choose network profile [1]', b'openai\n')
+''', b'Choose network profile [1]', b'anthropic\n')
         self.assertEqual(status, 0, output)
         self.assertRegex(output, r'(?m)^\s*\d+\) openai\s*$')
-        self.assertIn('anthropic *', output)
+        self.assertRegex(output, r'(?m)^\s*\d+\) anthropic \*\s*$')
         self.assertIn('* Experimental:', output)
-        self.assertNotIn('Network profile openai: unchecked', output)
+        self.assertIn('Network profile anthropic * is experimental', output)
         self.assertIn('network/instances/dev.domains', output)
-        self.assertEqual(calls, 'openai\n')
+        self.assertEqual(calls, 'anthropic\n')
 
     @unittest.skipUnless(os.name == 'posix', 'requires a POSIX terminal')
     def test_network_restart_requires_separate_confirmation(self):
