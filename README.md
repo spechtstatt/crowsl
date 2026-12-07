@@ -89,9 +89,17 @@ Complete Ubuntu's first-run setup with a Linux username and password, exit the v
 
 See also [Microsoft's WSL setup guide](https://learn.microsoft.com/en-us/windows/wsl/install).
 
-### 2. Prepare the sandbox
+### 2. Download and install CroWSL
 
-Unblock(!) and extract the CroWSL ZIP archive, then open PowerShell in the extracted folder and run:
+1. Open [CroWSL releases](https://github.com/spechtstatt/crowsl/releases) and choose the newest
+   release, including alpha prereleases. The [latest stable release](https://github.com/spechtstatt/crowsl/releases/latest)
+   link becomes useful once a stable release is published; it does not select alpha prereleases.
+2. Under **Assets**, download `crowsl-VERSION.zip` and its matching `.zip.sha256` checksum.
+   Choose the standard ZIP, not the `-test` edition or GitHub's automatically generated **Source code** archives.
+3. In Windows, right-click the ZIP → **Properties** → **Unblock** (if shown) → **Apply**, then
+   **Extract All**. Optionally compare `Get-FileHash .\crowsl-VERSION.zip -Algorithm SHA256`
+   with the downloaded checksum before extracting. Replace `VERSION` with the release version.
+4. Open PowerShell in the extracted folder and run:
 
 ```powershell
 .\Install-CroWSL.ps1
