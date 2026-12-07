@@ -91,8 +91,8 @@ See also [Microsoft's WSL setup guide](https://learn.microsoft.com/en-us/windows
 
 ### 2. Download and install CroWSL
 
-1. Open [CroWSL releases](https://github.com/spechtstatt/crowsl/releases) and choose the newest
-   alpha release.
+1. Open the [latest CroWSL release](https://github.com/spechtstatt/crowsl/releases/latest).
+   CroWSL is alpha software; review the release notes and [current readiness](docs/status.md) before installing.
 2. Under **Assets**, download `crowsl-VERSION.zip` and its matching `.zip.sha256` checksum.
    Choose the standard ZIP, not the `-test` edition or GitHub's automatically generated **Source code** archives.
 3. In Windows, right-click the ZIP → **Properties** → **Unblock** (if shown) → **Apply**, then
