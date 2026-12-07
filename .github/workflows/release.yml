@@ -81,7 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_release.py
-      - name: Verify checksums and create a new tag and prerelease
+      - name: Verify checksums and create a new tag and release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
@@ -104,6 +104,6 @@ jobs:
           EOF
           # Upload to a draft first so a failed upload cannot publish incomplete assets.
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft --prerelease --title "CroWSL $tag (alpha)" \
+            --draft --title "CroWSL $tag (alpha)" \
             --notes-file "$RUNNER_TEMP/release-notes.md" dist/*.zip dist/*.zip.sha256
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
