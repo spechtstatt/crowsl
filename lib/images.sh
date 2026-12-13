@@ -150,10 +150,12 @@ image_cache() (
       expected=${archive##*-}
       expected=${expected%.tar}
       [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || continue
+      notice "Verifying cached $variant image..."
       checksum=$(sha256sum < "$archive") || continue
       [[ "${checksum%% *}" == "$expected" ]] || continue
       # The rootless Podman namespace may not see this temporary drvfs mount.
       # Let the host shell open it and pass an already-open stream instead.
+      notice "Loading cached $variant image..."
       if podman load < "$archive" &&
           [[ "$(podman image inspect --format '{{ index .Labels "io.crowsl.cache-recipe" }}' "$image")" == "$key" ]] &&
           [[ "$(podman image inspect --format '{{ index .Labels "io.crowsl.recipe" }}' "$image")" == "$key" ]]; then
@@ -182,6 +184,7 @@ image_import_cache() (
   local variant=$1 image key cache_source='' cache_populate
   image_cache_settings || fail 'Invalid image cache settings'
   [[ -n "$cache_source" ]] || return 1
+  notice "Checking Windows image cache for $variant..."
   image=$(resolve_image "$variant")
   key=$(image_recipe "$variant") || return
   image_lock
@@ -223,7 +226,7 @@ image_build() (
   if [[ "$variant" == paperclip ]]; then
     warn 'Paperclip is experimental. Application and adapter execution still need live validation.'
   fi
-  notice "Building agent image $image."
+  notice "Building agent image $image..."
   podman build --label "io.crowsl.recipe=$recipe" --label "io.crowsl.cache-recipe=$recipe" --secret "id=host_ca,src=$ca" --build-arg "PI_BASE=$DEFAULT_IMAGE" \
     --build-arg "PI_VERSION=${PI_VERSION:-1.5.2}" \
     --build-arg "USER_UID=$(id -u)" --build-arg "USER_GID=$(id -g)" -t "$image" \

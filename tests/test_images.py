@@ -255,6 +255,9 @@ image_build "$TEST_VARIANT"
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.count('LOAD-STREAM'), 1)
                     self.assertIn('Imported agent image', result.stderr)
+                    self.assertIn(f'Checking Windows image cache for {variant}...', result.stderr)
+                    self.assertIn(f'Verifying cached {variant} image...', result.stderr)
+                    self.assertIn(f'Loading cached {variant} image...', result.stderr)
                     self.assertIn('MODE ro', result.stdout)
                     self.assertIn('UNMOUNT', result.stdout)
                     self.assertNotIn('BUILD ', result.stdout)
@@ -343,6 +346,9 @@ image_build pi
       'CACHE_KEY': 'a' * 64})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('BUILD', result.stdout)
+                self.assertIn('Checking Windows image cache for pi...', result.stderr)
+                self.assertIn('Building agent image', result.stderr)
+                self.assertNotIn('Loading cached pi image...', result.stderr)
 
     def test_cache_disabled_skips_mount_and_population_can_be_disabled(self):
         result = self.shell(r'''windows_source() { printf '%s' "$1"; }
