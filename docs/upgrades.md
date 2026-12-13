@@ -106,13 +106,35 @@ An unsuccessful/partial upgrade never replaces the last whole-environment comple
   base image ID, so matching recipes can be reused across Podman stores. Missing/old broad labels
   trigger a one-time rebuild. Changing only CroWSL VERSION does not rebuild images.
 - **Instance delta:** desired concrete image ID, generated-unit/startup integration inputs,
-  saved instance configuration and migration revision. Only changed/pending instances are
+  saved instance configuration and outstanding release migrations. Only changed/pending instances are
   recreated; a release-number-only update does not interrupt already reconciled instances.
-- **Migration baseline:** `config/upgrade.json` declares instance schema revision 1, recorded
-  separately in instance receipts. Earlier unversioned receipts get one safe reconciliation.
-  Unknown target revisions and downgrades from newer recorded revisions fail before mutation.
-  Future persisted-data changes must implement explicit migrations before increasing this revision;
-  a changed recipe fingerprint never authorizes resetting/migrating application data implicitly.
+- **Release migrations:** ordered steps live in `migrations/RELEASE/NNN_name.py`. A migration ID
+  is its release directory plus step filename. The installed release runs all eligible, outstanding
+  steps in release and filename order, including steps from releases skipped by the user. Each
+  successful step is recorded in its existing environment or per-instance upgrade receipt; release
+  numbers and image recipe changes do not stand in for migration completion. Do not remove published
+  migration steps or reuse their IDs. Newer or missing recorded migrations fail before mutation.
+
+Each step declares `SCOPE` (`environment` or `instance`), a user-facing `DESCRIPTION`, and
+`is_satisfied(root, state, instance)`, `apply(root, state, instance)`, and
+`validate(root, state, instance)` functions. The runner inspects actual persisted state, validates
+before it records success, and records each completed step atomically. `is_satisfied` and `validate`
+are read-only because the upgrade plan inspects state before asking for confirmation. An interrupted
+or failed step is retried on the next `crowsl upgrade`; its `apply` function must tolerate a partially
+applied state.
+Steps can declare `BACKUP_PATHS` (state-relative paths, optionally computed from the root, state and
+instance) for copies under `upgrades/backups/migrations/` before changes. Steps must preserve unrelated
+settings, credentials and data. A changed image recipe never authorizes resetting or migrating
+application data implicitly.
+
+Fresh setup records an earlier step as satisfied only after that step's state inspection and
+validation confirm its required layout. It does not apply an unsatisfied migration during normal
+startup or first-instance setup. `crowsl upgrade` displays pending migration descriptions and asks
+for confirmation before applying them. Environment steps run before instance reconciliation;
+instance steps run with the affected service stopped. Legacy state without migration records is
+inspected by each step and is migrated or recorded as already satisfied based on its real contents.
+The existing instance schema field remains a format guard; persisted-data migrations use release step
+IDs rather than increasing another schema counter.
 
 Upgrade validates all image variants and rejects unsupported custom images, legacy unrestricted
 networking and legacy published ports before changing instances. Resolve these explicitly first.
