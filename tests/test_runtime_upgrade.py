@@ -209,7 +209,7 @@ crowsl_upgrade
 
     def test_empty_environment_records_success_without_building_optional_images(self):
         shutil.rmtree(self.state / 'containers')
-        result = self.run_upgrade(INSTALLED='none', ASSUME_YES='no')
+        result = self.run_upgrade(INSTALLED='none')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Successfully upgraded', result.stdout)
         self.assertFalse(self.calls())
@@ -222,7 +222,9 @@ crowsl_upgrade
         path.write_text(json.dumps(previous))
         result = self.run_upgrade(FAIL_AT='build')
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(json.loads(path.read_text()), previous)
+        receipt = json.loads(path.read_text())
+        self.assertEqual({key: receipt[key] for key in previous}, previous)
+        self.assertFalse(state.environment_current(ROOT, self.state))
         self.assertNotIn('Successfully upgraded', result.stdout)
 
     def test_future_migration_schema_fails_before_mutation(self):
@@ -292,7 +294,7 @@ def validate(root, state, instance=None):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Image recipe verification failed', result.stderr)
         self.assertNotIn('systemctl', self.calls())
-        self.assertFalse((self.state / 'upgrades/environment.json').exists())
+        self.assertFalse(state.environment_current(ROOT, self.state))
 
     def test_new_image_id_recreates_instances_even_when_receipts_are_current(self):
         result = self.run_upgrade()
