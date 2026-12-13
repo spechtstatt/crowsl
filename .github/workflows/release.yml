@@ -98,7 +98,7 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           Alpha release built from commit $GITHUB_SHA.
 
-          Includes standard and test-edition ZIPs with SHA-256 checksums.
+          Includes the standard ZIP with its SHA-256 checksum.
           Host-safe CI tests do not establish Windows/WSL/Podman acceptance.
           See [validation status](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/status.md).
           EOF
