@@ -40,7 +40,7 @@ shared_identity_onboard() {
     suggested_name=${suggestion%%$'\n'*}
     suggested_email=${suggestion#*$'\n'}
     notice 'Git identity is shared with every CroWSL instance. No credentials are shared.'
-    printf '\nLatest commit author suggestion (not applied unless you confirm):\n  Name: %s\n  Email: %s\n\n' "$suggested_name" "$suggested_email" >&2
+    printf '\nLatest commit author suggestion (not applied unless you confirm):\n  Name: %s\n  Email: %s\n' "$suggested_name" "$suggested_email" >&2
     if read_confirmation 'Use this Git identity?' no; then
       shared_identity_write "$suggested_name" "$suggested_email" && log "Saved shared Git identity to $target"
       return
@@ -52,7 +52,6 @@ shared_identity_onboard() {
     notice 'Git identity can be shared with every CroWSL instance. No credentials are shared.'
   fi
 
-  printf '\n' >&2
   if read_confirmation 'Set a custom shared Git identity?' no; then :
   else
     status=$?
@@ -62,6 +61,7 @@ shared_identity_onboard() {
   name=$(ask_value 'Git author name' '' 'Git identity') || return
   email=$(ask_value 'Git author email' '' 'Git identity') || return
   [[ -n "$name" && -n "$email" ]] || { warn 'Git identity was not saved; name and email are required.'; return 0; }
+  printf '\n' >&2
   if shared_identity_write "$name" "$email"; then
     log "Saved shared Git identity to $target"
   else

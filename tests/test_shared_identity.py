@@ -103,6 +103,10 @@ class SharedIdentityTests(unittest.TestCase):
         self.assertEqual(subprocess.run(['git', 'config', '--file', str(target), '--get', 'user.name'],
                                         capture_output=True, text=True, check=True).stdout.strip(),
                          'Custom Author')
+        output = result.stderr.replace('\r\n', '\n')
+        self.assertIn('Email: latest@example.test\n\nUse this Git identity?', output)
+        self.assertIn('Use this Git identity? [y/N]: n\n\nSet a custom shared Git identity?', output)
+        self.assertIn('Git author name: Custom Author\nGit author email: custom@example.test\n\nSaved shared Git identity', output)
 
     def test_interactive_yes_does_not_skip_confirmation(self):
         result, target, _ = self.run_pty('n\nn\n', yes=True)
