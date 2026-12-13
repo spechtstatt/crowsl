@@ -62,6 +62,12 @@ proxy.golang.org
 sum.golang.org
 storage.googleapis.com
 
+# Playwright browser downloads. The CDN may redirect older builds to Microsoft's
+# download host or newer Chrome for Testing builds to storage.googleapis.com.
+# Rules authorize these exact hostnames for HTTPS CONNECT, not URL paths.
+cdn.playwright.dev
+playwright.download.prss.microsoft.com
+
 # JVM: Temurin/OpenJDK archives, Maven Central and Gradle wrappers/plugins
 # https://api.adoptium.net/
 api.adoptium.net
