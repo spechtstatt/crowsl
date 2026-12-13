@@ -22,6 +22,7 @@ source lib/workspace.sh
 source lib/instances.sh
 source lib/onboarding.sh
 source lib/upgrade.sh
+policy() { :; }
 load_instance() { INSTANCE_VARIANT=${TEST_VARIANT:-pi}; INSTANCE_UI_PORT=${TEST_UI_PORT:-}; }
 service_action() { printf '%s\n' "$*" >> "$CALLS"; return "${START_EXIT:-0}"; }
 '''
@@ -371,7 +372,7 @@ echo continued >> "$CALLS"
         with tempfile.TemporaryDirectory() as directory:
             master, slave = pty.openpty()
             calls = Path(directory) / 'calls'
-            env = dict(os.environ, HOME=directory, CALLS=str(calls), NON_INTERACTIVE='no')
+            env = dict(os.environ, HOME=directory, CALLS=str(calls), NON_INTERACTIVE='no', TERM='dumb')
 
             def controlling_terminal():
                 os.setsid()

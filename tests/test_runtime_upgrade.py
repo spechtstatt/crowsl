@@ -192,7 +192,7 @@ crowsl_upgrade
         (tree / '.crowsl-install.json').write_text(json.dumps(
             {'files': {}, 'conflicts': ['lib/instances.sh']}))
         result = subprocess.run(['python3', str(tree / 'lib/upgrade_state.py'), 'verify',
-                                 '--root', str(tree)], capture_output=True, text=True)
+                                 '--root', str(tree), '--state', str(self.state)], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('resolve preserved installation conflicts', result.stderr)
 
@@ -238,8 +238,8 @@ crowsl_upgrade
         tree = self.home / 'migration-source'
         shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns('.git', 'dist', '__pycache__'))
         (tree / 'VERSION').write_text('0.5.2\n')
-        migration = tree / 'migrations/0.5.2/001_environment_state.py'
-        migration.parent.mkdir(parents=True)
+        migration = tree / 'migrations/0.5.2/002_environment_state.py'
+        migration.parent.mkdir(parents=True, exist_ok=True)
         migration.write_text('''\
 SCOPE = 'environment'
 DESCRIPTION = 'prepare environment fixture'
@@ -252,23 +252,25 @@ def validate(root, state, instance=None):
     return (state / 'migration-fixture').read_text() == 'complete'
 ''')
         manifest = tree / 'install-manifest.txt'
-        manifest.write_text(manifest.read_text() + 'migrations/0.5.2/001_environment_state.py\n')
+        manifest.write_text(manifest.read_text() + 'migrations/0.5.2/002_environment_state.py\n')
         result = self.run_upgrade(KIT_DIR=str(tree))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('prepare environment fixture', result.stdout)
         self.assertEqual((self.state / 'migration-fixture').read_text(), 'complete')
         receipt = json.loads((self.state / 'upgrades/environment.json').read_text())
-        self.assertEqual(receipt['migrations'], ['0.5.2/001_environment_state'])
+        self.assertEqual(receipt['migrations'], ['0.5.2/001_network_user_files',
+                                                 '0.5.2/002_environment_state'])
         (self.home / 'calls').unlink()
         result = self.run_upgrade(KIT_DIR=str(tree))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.calls())
 
     def test_version_only_update_neither_rebuilds_nor_restarts(self):
-        result = self.run_upgrade()
-        self.assertEqual(result.returncode, 0, result.stderr)
         tree = self.home / 'source'
         shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns('.git', 'dist', '__pycache__'))
+        (tree / 'VERSION').write_text('98.0.0\n')
+        result = self.run_upgrade(KIT_DIR=str(tree))
+        self.assertEqual(result.returncode, 0, result.stderr)
         (tree / 'VERSION').write_text('99.0.0\n')
         (self.home / 'calls').unlink()
         self.assertFalse(state.environment_current(tree, self.state))

@@ -417,6 +417,7 @@ notice() {{ :; }}
 podman() {{ touch '{marker}'; [[ $1 != image ]]; }}
 DEFAULT_IMAGE=localhost/crowsl-pi:0.2.0-pi1.5.2
 KIT_DIR={ROOT}
+IMAGE_CACHE_DIRECTORY=
 INSTANCE_DIR=/nonexistent
 {operation}
 """
