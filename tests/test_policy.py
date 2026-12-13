@@ -123,8 +123,11 @@ class PolicyTests(unittest.TestCase):
             for host in ('registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org',
                          'builds.dotnet.microsoft.com', 'api.nuget.org',
                          'static.rust-lang.org', 'static.crates.io', 'proxy.golang.org',
-                         'api.adoptium.net', 'repo.maven.apache.org', 'release-assets.githubusercontent.com'):
+                         'api.adoptium.net', 'repo.maven.apache.org', 'release-assets.githubusercontent.com',
+                         'cdn.playwright.dev', 'playwright.download.prss.microsoft.com'):
                 self.assertIn(host, baseline)
+            self.assertNotIn('*.playwright.dev', baseline)
+            self.assertNotIn('*.prss.microsoft.com', baseline)
             for image in ('pi', 'pi-web', 'paperclip'):
                 for preset in policy.presets():
                     with self.subTest(image=image, preset=preset):

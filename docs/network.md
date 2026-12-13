@@ -73,6 +73,10 @@ Node/npm/Bun/Deno, Python/PyPI/uv, JVM/Maven/Gradle, .NET/NuGet, Go and Rust/cra
 plus shared source/release and HTTPS system repository hosts. These are hostname rules,
 not path restrictions. GitHub and Google Storage can serve arbitrary user content;
 registries may also accept uploads. No wildcard cloud/CDN access is included.
+Playwright browser downloads allow the exact `cdn.playwright.dev` hostname and its
+older-build redirect host `playwright.download.prss.microsoft.com`; newer Chrome for
+Testing downloads redirect to the already allowed exact `storage.googleapis.com` host.
+The rules apply to those hosts generally, not only to Playwright download paths.
 
 New online instances receive this baseline by default. Existing active snapshots stay
 unchanged until an explicit `crowsl network reload NAME` (or `network set`). `offline`
