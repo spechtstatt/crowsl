@@ -75,7 +75,7 @@ class InspectionTests(unittest.TestCase):
 
     def test_offline_ignores_instance_additions(self):
         additions = self.user / 'instances/dev.domains'
-        additions.parent.mkdir(parents=True)
+        additions.parent.mkdir(parents=True, exist_ok=True)
         additions.write_text('ignored.example\n')
         policy.prepare('dev', 'pi', 'offline', approve=True)
         output = io.StringIO()
