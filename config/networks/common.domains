@@ -1,3 +1,0 @@
-# Legacy shared layer; no additional rules here.
-# The shared development baseline lives in config/network/common.domains.
-# User-wide additions belong in ~/.config/crowsl/network/global.domains.

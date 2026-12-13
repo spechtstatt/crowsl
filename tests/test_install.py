@@ -99,21 +99,60 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.bin / 'crowsl'), str(self.prefix / 'crowsl'))
 
     def test_updated_network_definitions_are_reported_without_runtime_activation(self):
-        self.paths.append('config/networks/openai.domains')
-        self.write('config/networks/openai.domains', 'one.example\n')
+        self.paths.append('config/network/presets/openai.domains')
+        self.write('config/network/presets/openai.domains', 'one.example\n')
         self.manifest()
         self.assertNotIn('Network profile definitions changed', self.install().stdout)
         self.write('VERSION', '0.2.1\n')
-        self.write('config/networks/openai.domains', 'one.example\ntwo.example\n')
+        self.write('config/network/presets/openai.domains', 'one.example\ntwo.example\n')
         output = self.install().stdout
         self.assertIn('Application updated from 0.2.0 to 0.2.1', output)
         self.assertIn('Network profile definitions changed', output)
         self.assertIn('Existing instance policies were not reloaded', output)
         self.assertIn('crowsl network reload NAME', output)
         self.assertNotIn('Network profile definitions changed', self.install().stdout)
-        self.paths.remove('config/networks/openai.domains')
+        self.paths.remove('config/network/presets/openai.domains')
         self.manifest()
         self.assertIn('Network profile definitions changed', self.install().stdout)
+
+    def test_preset_defaults_relocate_and_unmodified_legacy_file_is_removed(self):
+        old = 'config/networks/openai.domains'
+        new = 'config/network/presets/openai.domains'
+        self.paths.append(old)
+        self.write(old, 'managed.example\n')
+        self.manifest()
+        self.install()
+
+        self.paths.remove(old)
+        (self.source / old).unlink()
+        self.paths.append(new)
+        self.write(new, 'managed.example\n')
+        self.manifest()
+        result = self.install()
+
+        self.assertFalse((self.prefix / old).exists())
+        self.assertEqual((self.prefix / new).read_text(), 'managed.example\n')
+        self.assertIn('Network profile definitions changed', result.stdout)
+
+    def test_preset_relocation_preserves_modified_legacy_file(self):
+        old = 'config/networks/openai.domains'
+        new = 'config/network/presets/openai.domains'
+        self.paths.append(old)
+        self.write(old, 'managed.example\n')
+        self.manifest()
+        self.install()
+        (self.prefix / old).write_text('local.example\n')
+
+        self.paths.remove(old)
+        (self.source / old).unlink()
+        self.paths.append(new)
+        self.write(new, 'managed.example\n')
+        self.manifest()
+        result = self.install()
+
+        self.assertEqual((self.prefix / old).read_text(), 'local.example\n')
+        self.assertEqual((self.prefix / new).read_text(), 'managed.example\n')
+        self.assertIn('preserving modified obsolete file', result.stderr)
 
     def test_recover_interrupted_upgrade_adopts_already_updated_files(self):
         self.install()

@@ -56,8 +56,53 @@ def presets():
 
 def profile_paths(preset):
     name(preset)
-    return [base / f'{preset}.domains' for base in
-            (ROOT / 'config/networks', ROOT / 'config/network/presets', USER / 'profiles', USER / 'presets')]
+    paths = []
+    old_managed = ROOT / 'config/networks' / f'{preset}.domains'
+    if old_managed.exists() or old_managed.is_symlink():
+        paths.append(old_managed)
+    paths.append(ROOT / 'config/network/presets' / f'{preset}.domains')
+    legacy = legacy_profile_path(preset)
+    if legacy is not None:
+        paths.append(legacy)
+    paths.append(USER / 'presets' / f'{preset}.domains')
+    return paths
+
+
+def legacy_profile_path(preset):
+    name(preset)
+    path = USER / 'profiles' / f'{preset}.domains'
+    return path if path.exists() or path.is_symlink() else None
+
+
+def _create_empty(path):
+    """Create an editable file without replacing an existing file or symlink."""
+    if path.exists() or path.is_symlink():
+        return
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if path.is_symlink() or not path.is_file():
+            raise
+        return
+    os.close(fd)
+
+
+def initialize_user_files(instance=None, preset=None, user_dir=None):
+    """Create empty user-editable network layers; never copy managed defaults."""
+    user = Path(user_dir) if user_dir is not None else USER
+    directories = (user, user / 'instances', user / 'images', user / 'presets')
+    for directory in directories:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for filename in ('global.domains', 'common.domains'):
+        _create_empty(user / filename)
+    for image in ('pi', 'pi-web', 'paperclip'):
+        _create_empty(user / 'images' / f'{image}.domains')
+    for selected in (*PROVIDERS, 'common-agents'):
+        _create_empty(user / 'presets' / f'{selected}.domains')
+    if instance is not None:
+        _create_empty(user / 'instances' / f'{name(instance)}.domains')
+    if preset and preset not in ('offline', 'unrestricted', 'common-agents', *PROVIDERS):
+        _create_empty(user / 'presets' / f'{name(preset)}.domains')
 
 
 def rule_paths(instance, image, preset):
@@ -65,10 +110,13 @@ def rule_paths(instance, image, preset):
         name(item)
     if preset == 'offline':
         return []
-    paths = [ROOT / 'config/networks/common.domains', ROOT / 'config/network/common.domains',
+    paths = [ROOT / 'config/network/common.domains',
              USER / 'global.domains', USER / 'common.domains',
              ROOT / 'config/network/images' / f'{image}.domains', USER / 'images' / f'{image}.domains',
              USER / 'instances' / f'{instance}.domains']
+    old_common = ROOT / 'config/networks/common.domains'
+    if old_common.exists() or old_common.is_symlink():
+        paths.append(old_common)
     for selected in (*PROVIDERS, preset) if preset == 'common-agents' else (preset,):
         paths.extend(profile_paths(selected))
     return paths
@@ -104,6 +152,9 @@ def load(instance):
 
 
 def prepare(instance, image, preset, approve=False):
+    for item in (instance, image, preset):
+        name(item)
+    initialize_user_files(instance, preset)
     snapshot = compose(instance, image, preset)
     directory = USER / 'active'
     target = directory / f'{instance}.json'
@@ -170,6 +221,9 @@ def main():
     preview.add_argument('--instance', default='preview')
     sub.add_parser('list')
     sub.add_parser('validate')
+    initialize = sub.add_parser('initialize', help='Create missing editable user network files')
+    initialize.add_argument('--instance')
+    initialize.add_argument('--preset')
     args = parser.parse_args()
     try:
         if args.command == 'prepare':
@@ -188,6 +242,13 @@ def main():
                 return 0
         elif args.command == 'list':
             result = presets()
+        elif args.command == 'initialize':
+            if args.instance is not None:
+                name(args.instance)
+            if args.preset is not None:
+                name(args.preset)
+            initialize_user_files(args.instance, args.preset)
+            result = {'initialized': True}
         else:
             for base in (ROOT / 'config/network', ROOT / 'config/networks', USER):
                 for path in base.rglob('*.domains'):

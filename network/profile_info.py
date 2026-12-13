@@ -51,6 +51,10 @@ def listing(menu=False):
 def describe(preset, instance=None):
     if preset == 'offline':
         return
+    legacy = policy.legacy_profile_path(preset)
+    if legacy is not None:
+        print(f'Warning: Legacy preset file is still active: {legacy}')
+        print('Run crowsl upgrade to back it up and migrate it to presets/.')
     evidence = validation(preset)
     if preset in STANDARD_PRESETS:
         return

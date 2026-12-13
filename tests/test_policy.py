@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -28,14 +28,14 @@ class PolicyTests(unittest.TestCase):
         path.write_text(content)
 
     def test_layers_and_legacy(self):
-        paths = [self.root / 'config/networks/common.domains', self.root / 'config/networks/openai.domains', self.root / 'config/network/common.domains', self.root / 'config/network/images/pi.domains', self.root / 'config/network/presets/openai.domains', self.user / 'global.domains', self.user / 'profiles/openai.domains', self.user / 'instances/one.domains']
+        paths = [self.root / 'config/network/common.domains', self.root / 'config/network/images/pi.domains', self.root / 'config/network/presets/openai.domains', self.user / 'global.domains', self.user / 'common.domains', self.user / 'presets/openai.domains', self.user / 'profiles/openai.domains', self.user / 'instances/one.domains']
         for i, path in enumerate(paths):
             self.write(path, f'HOST{i}.example. # comment\n')
         self.assertEqual(policy.compose('one', 'pi', 'openai')['domains'], [f'host{i}.example' for i in range(8)])
         self.assertEqual(policy.compose('one', 'pi', 'offline')['domains'], [])
 
     def test_snapshot_requires_approval_and_atomic_preservation(self):
-        path = self.root / 'config/networks/openai.domains'
+        path = self.root / 'config/network/presets/openai.domains'
         self.write(path, 'one.service.example\n')
         self.assertTrue(policy.prepare('one', 'pi', 'openai')['changed'])
         before_stat = (self.user / 'active/one.json').stat()
@@ -54,10 +54,40 @@ class PolicyTests(unittest.TestCase):
         policy.prepare('one', 'pi', 'openai', True)
         self.write(path, 'one.service.example\n')
         policy.prepare('one', 'pi', 'openai')
-        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        if os.name != 'nt':
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_preserved_obsolete_managed_preset_rules_remain_effective(self):
+        legacy = self.root / 'config/networks/openai.domains'
+        current = self.root / 'config/network/presets/openai.domains'
+        self.write(legacy, 'local.example\n')
+        self.write(current, 'managed.example\n')
+        self.assertIn(legacy, policy.profile_paths('openai'))
+        self.assertEqual(policy.compose('one', 'pi', 'openai')['domains'],
+                         ['local.example', 'managed.example'])
+
+    def test_legacy_user_path_is_shown_only_while_it_exists(self):
+        legacy = self.user / 'profiles/openai.domains'
+        self.assertNotIn(legacy, policy.profile_paths('openai'))
+        self.write(legacy, 'legacy.example\n')
+        self.assertIn(legacy, policy.profile_paths('openai'))
+
+    def test_initialize_creates_selected_custom_profile_and_instance_without_overwrite(self):
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['policy.py', 'initialize', '--instance', 'dev', '--preset', 'custom']), \
+             redirect_stdout(output):
+            self.assertEqual(policy.main(), 0)
+        instance = self.user / 'instances/dev.domains'
+        custom = self.user / 'presets/custom.domains'
+        self.assertTrue(instance.is_file())
+        self.assertTrue(custom.is_file())
+        self.write(custom, 'custom.example\n')
+        with patch.object(sys, 'argv', ['policy.py', 'initialize']), redirect_stdout(io.StringIO()):
+            self.assertEqual(policy.main(), 0)
+        self.assertEqual(custom.read_text(), 'custom.example\n')
 
     def test_cli_approval_has_distinct_exit_status_and_preserves_snapshot(self):
-        path = self.root / 'config/networks/openai.domains'
+        path = self.root / 'config/network/presets/openai.domains'
         self.write(path, 'one.example\n')
         policy.prepare('one', 'pi', 'openai')
         before = policy.load('one')
@@ -73,7 +103,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_explicit_aggregate(self):
         for agent in policy.PROVIDERS:
-            self.write(self.root / 'config/networks' / f'{agent}.domains', f'{agent}.example\n')
+            self.write(self.root / 'config/network/presets' / f'{agent}.domains', f'{agent}.example\n')
         self.write(self.user / 'presets/common-agents.domains', 'custom.example\n')
         self.assertEqual(len(policy.compose('one', 'pi', 'common-agents')['domains']), 7)
         self.assertEqual(policy.compose('one', 'pi', 'openai')['domains'], ['openai.example'])
@@ -94,7 +124,7 @@ class PolicyTests(unittest.TestCase):
             individual = set()
             for provider, hostname in expected.items():
                 with self.subTest(provider=provider):
-                    self.assertIn(f'config/networks/{provider}.domains', manifest)
+                    self.assertIn(f'config/network/presets/{provider}.domains', manifest)
                     rules = policy.compose('one', 'pi', provider)['domains']
                     self.assertIn(hostname, rules)
                     self.assertIn('pi.dev', rules)
@@ -103,7 +133,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(set(policy.compose('one', 'pi', 'common-agents')['domains']), individual)
 
     def test_pi_runtime_addition_requires_explicit_reload(self):
-        self.write(self.root / 'config/networks/openai.domains', 'api.openai.com\n')
+        self.write(self.root / 'config/network/presets/openai.domains', 'api.openai.com\n')
         policy.prepare('one', 'pi', 'openai')
         before = policy.load('one')
         shipped = Path(__file__).resolve().parents[1] / 'config/network/images/pi.domains'
@@ -139,7 +169,7 @@ class PolicyTests(unittest.TestCase):
                             self.assertIn('pi.dev', rules)
 
     def test_development_baseline_upgrade_needs_one_explicit_reload(self):
-        self.write(self.root / 'config/networks/openai.domains', 'api.openai.com\n')
+        self.write(self.root / 'config/network/presets/openai.domains', 'api.openai.com\n')
         policy.prepare('one', 'pi', 'openai')
         original = policy.load('one')
         shipped = Path(__file__).resolve().parents[1] / 'config/network/common.domains'
@@ -163,7 +193,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(policy.allowed('badexample.com', ['*.example.com']))
 
     def test_loaded_view_and_schema(self):
-        self.write(self.root / 'config/networks/openai.domains', 'a.example\n')
+        self.write(self.root / 'config/network/presets/openai.domains', 'a.example\n')
         policy.prepare('one', 'pi', 'openai')
         with patch.dict(os.environ, {'XDG_RUNTIME_DIR': str(Path(self.temp.name) / 'runtime')}):
             self.assertTrue(policy.show('one')['pending'])

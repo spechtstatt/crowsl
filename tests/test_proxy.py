@@ -116,7 +116,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         import os
         import policy
         root = self.directory / 'app'
-        legacy = root / 'config/networks'
+        legacy = root / 'config/network/presets'
         legacy.mkdir(parents=True)
         (legacy / 'openai.domains').write_text('allowed.example\n')
         user = self.directory / 'config'

@@ -19,6 +19,8 @@ def files(paths):
         print('  (none)')
     for path in paths:
         print(f'  {path}' + ('' if path.exists() else ' (not present)'))
+        if path.parent == policy.USER / 'profiles' and (path.exists() or path.is_symlink()):
+            print('Legacy preset file is still active; run crowsl upgrade to migrate it safely.')
 
 
 def inspect_profile(preset):
