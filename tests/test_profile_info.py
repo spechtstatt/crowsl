@@ -25,7 +25,7 @@ class ProfileInfoTests(unittest.TestCase):
         self.write('config/network/validation.json', {'openai': None, 'anthropic': 'fixture validation evidence'})
         self.write('config/project.json', {'repository_url': 'https://example.test/project'})
         for preset in ('openai', 'anthropic', 'custom'):
-            target = self.root / 'config/networks' / (preset + '.domains')
+            target = self.root / 'config/network/presets' / (preset + '.domains')
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('one.example\n')
 
@@ -69,6 +69,15 @@ class ProfileInfoTests(unittest.TestCase):
     def test_custom_profile_without_evidence_remains_experimental(self):
         _, output = self.capture(profile_info.describe, 'custom')
         self.assertIn('Network profile custom * is experimental', output)
+
+    def test_legacy_user_preset_reports_upgrade_recovery(self):
+        legacy = self.user / 'profiles/custom.domains'
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('legacy.example\n')
+        _, output = self.capture(profile_info.describe, 'custom')
+        self.assertIn(str(legacy), output)
+        self.assertIn('Run crowsl upgrade', output)
+        self.assertIn('presets/', output)
 
     def test_checked_and_offline_do_not_get_experimental_warning(self):
         _, output = self.capture(profile_info.describe, 'anthropic', 'dev')

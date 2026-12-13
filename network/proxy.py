@@ -119,7 +119,12 @@ async def main():
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     # Validate every snapshot before changing any listener; malformed policies fail closed.
     snapshots = [policy.load(path.stem) for path in sorted((policy.USER / 'active').glob('*.json'))]
-    legacy = {path.stem: sorted(set(policy.domains(policy.ROOT / 'config/networks/common.domains') + policy.domains(policy.USER / 'global.domains') + policy.profile_rules(path.stem))) for path in sorted((policy.ROOT / 'config/networks').glob('*.domains')) if path.stem != 'common'}
+    legacy_presets = {path.stem for base in (policy.ROOT / 'config/networks', policy.ROOT / 'config/network/presets') for path in base.glob('*.domains') if path.stem != 'common'}
+    legacy_common = policy.ROOT / 'config/networks/common.domains'
+    common_rules = policy.domains(policy.ROOT / 'config/network/common.domains')
+    if legacy_common.exists():
+        common_rules += policy.domains(legacy_common)
+    legacy = {preset: sorted(set(common_rules + policy.domains(policy.USER / 'global.domains') + policy.profile_rules(preset))) for preset in sorted(legacy_presets)}
     servers = []
     for snapshot in snapshots:
         instance = snapshot['instance']

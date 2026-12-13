@@ -60,6 +60,36 @@ Rules allow **HTTPS destinations by hostname**, not individual URL paths. Exact 
 subdomains are supported; private-address destinations and direct-IP connections are not.
 Do not add broad exceptions just to silence a blocked request.
 
+## Editing allowlists
+
+CroWSL creates empty user-editable files during setup. Edit the appropriate file under
+`~/.config/crowsl/network/` (or `$XDG_CONFIG_HOME/crowsl/network/` when configured):
+
+| Rules for | File |
+| --- | --- |
+| Every instance | `global.domains` |
+| Shared additional rules | `common.domains` |
+| One bundled image (`pi`, `pi-web` or `paperclip`) | `images/IMAGE.domains` |
+| One network preset | `presets/PROFILE.domains` |
+| One instance | `instances/NAME.domains` |
+
+Preset and instance files are created when selected or created. Files start empty; CroWSL does
+not copy standard rules into user files. Standard managed defaults live under
+`/opt/crowsl/config/network/` and are updated by the application installer. Add custom rules
+to the user files so managed defaults remain separate. Use `crowsl network show NAME` or
+`crowsl network profiles show --profile PROFILE` to see the paths currently used.
+If an installer reports a locally modified file from the former managed `config/networks/`
+directory, CroWSL preserves and continues reading it; its path remains visible until you
+review and resolve that installer conflict.
+
+An application update migrates legacy user preset files from `profiles/` to `presets/`.
+It backs up affected files under `$XDG_CONFIG_HOME/crowsl/upgrades/backups/migrations/`
+(or `~/.config/crowsl/upgrades/backups/migrations/` by default) before
+moving or merging them. Duplicate domain rules are removed while comments are retained where
+possible. If a file cannot be safely merged, the update reports the file and keeps the original
+rules in place for recovery. Migration does not change active policy snapshots; explicitly
+run `crowsl network reload NAME` to apply edited or migrated rules.
+
 Effective rules combine **common + image + selected network preset + instance additions**.
 All bundled images additionally allow the exact hostname `pi.dev` for their Pi runtime requests,
 independently of the provider preset (not in `offline` mode). This does not allow
@@ -137,6 +167,6 @@ For an older development setup, explicitly select the corresponding new preset:
 crowsl network set dev --profile openai
 ```
 
-If you have custom rules under an old preset name in `~/.config/crowsl/network/profiles/`
-or `presets/`, move or merge those rules into the corresponding new-name file before
-switching. Instance-specific domain files are unaffected.
+If legacy custom rules remain under `~/.config/crowsl/network/profiles/`, finish the reported
+network preset migration with `crowsl upgrade`, then review the corresponding file under
+`presets/` before switching. Instance-specific domain files are unaffected.

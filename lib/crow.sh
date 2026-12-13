@@ -56,6 +56,7 @@ crowsl_crow() (
   ensure_state
   exec 8>"$STATE_DIR/.init.lock"
   flock -n 8 || fail 'Another initialization is running'
+  policy initialize || return
   [[ -r "$KIT_DIR/install-manifest.txt" ]] || fail 'Incomplete application installation: missing manifest'
   init_packages
   init_rootless

@@ -63,7 +63,7 @@ class FileUpgradeTests(unittest.TestCase):
                 stream.write("\n# Synthetic next-patch candidate for upgrade mechanics only.\n")
 
             # Keep a local rule addition in the old installed configuration.
-            rules = prefix / "config/networks/github-copilot.domains"
+            rules = prefix / "config/network/presets/github-copilot.domains"
             custom_rule = "local.corp.example\n"
             rules.write_text(rules.read_text() + custom_rule)
             instance = config / "containers/dev.conf"
