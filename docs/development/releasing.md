@@ -72,8 +72,9 @@ an ordinary PR first. Only `spechtstatt` may start or rerun a release; runs on o
 
 1. Open **Actions → Release → Run workflow**, selecting `main`.
 2. The workflow rejects an existing `vVERSION` tag or release, runs `bash tests/run.sh`, and builds
-   the standard and test-edition ZIPs/checksums. Inspect test logs (including skips), the commit SHA
-   in the run summary and the `release-candidate` artifact. Passing host-safe CI is not target acceptance.
+   the standard ZIP and checksum. The local test edition is not included in release assets. Inspect
+   test logs (including skips), the commit SHA in the run summary and the `release-candidate`
+   artifact. Passing host-safe CI is not target acceptance.
 3. The publish job waits for the protected **release** environment. As `spechtstatt`, choose
    **Review deployments → Approve and deploy** only after reviewing the candidate and target evidence.
 4. After approval, it checks availability again, verifies the downloaded checksums and creates a new
