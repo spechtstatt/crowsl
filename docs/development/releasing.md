@@ -3,6 +3,25 @@
 This checklist does not authorize publication. Public source availability is not a support or security guarantee.
 See [current readiness](../status.md) and [security boundaries](../architecture.md).
 
+## Versioning policy
+
+CroWSL uses Semantic Versioning. While versions start with `0`, patch releases contain
+backward-compatible fixes and small improvements; minor releases may add compatible features
+or introduce breaking changes. Before publishing, call out any breaking changes prominently
+in the release notes, including their impact and required user actions. This policy applies
+going forward and does not assert that earlier releases followed it.
+
+From `1.0.0` onward, patch releases contain backward-compatible fixes, minor releases add
+backward-compatible functionality, and major releases signal incompatible changes. Removing
+or incompatibly changing a supported CLI command, configuration format, or documented behavior
+is breaking when users must act or can no longer rely on that behavior. A migration does not
+automatically make a change compatible. A version bump never authorizes destructive changes or
+silently expands network policy.
+
+Persisted-state migration steps are grouped by the release that introduced them and run in
+order when needed. The installed version alone does not establish that a migration completed;
+see the [upgrade policy](../upgrades.md) for state preservation and reconciliation.
+
 ## Before making the repository public
 
 - [x] The project owner selected **Apache License 2.0**. The canonical text is in `LICENSE`, linked from the
