@@ -42,6 +42,10 @@ contrast, and grouping translate to text order and spacing in a terminal.
   and choice keys. Preserve the actual characters in user values. Keep output append-only
   by default so scrollback, transcripts, and assistive technology carry the same information.
   For slow operations, print meaningful milestones. Use counts only when the total is known.
+- Before potentially long or quiet work, immediately print a message naming the operation
+  with an active progress word (for example, `Preparing`, `Copying`, or `Processing`) and
+  ending in `...`. Add meaningful stage messages where useful, without excessive repetition.
+  Describe the actual work and keep messages useful in non-interactive logs.
 - When adding color, use the host palette and leave its background alone. Reserve red for
   errors or failed checks, yellow for warnings or blockers, and green for a completed check.
   Keep the label visible in plain text. Verify legibility on light and dark themes, and avoid
