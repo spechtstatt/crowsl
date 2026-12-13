@@ -234,6 +234,36 @@ crowsl_upgrade
         self.assertIn('cannot be downgraded', result.stderr)
         self.assertFalse(self.calls())
 
+    def test_release_migration_runs_in_upgrade_and_persists_receipt(self):
+        tree = self.home / 'migration-source'
+        shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns('.git', 'dist', '__pycache__'))
+        (tree / 'VERSION').write_text('0.5.2\n')
+        migration = tree / 'migrations/0.5.2/001_environment_state.py'
+        migration.parent.mkdir(parents=True)
+        migration.write_text('''\
+SCOPE = 'environment'
+DESCRIPTION = 'prepare environment fixture'
+def is_satisfied(root, state, instance=None):
+    path = state / 'migration-fixture'
+    return path.exists() and path.read_text() == 'complete'
+def apply(root, state, instance=None):
+    (state / 'migration-fixture').write_text('complete')
+def validate(root, state, instance=None):
+    return (state / 'migration-fixture').read_text() == 'complete'
+''')
+        manifest = tree / 'install-manifest.txt'
+        manifest.write_text(manifest.read_text() + 'migrations/0.5.2/001_environment_state.py\n')
+        result = self.run_upgrade(KIT_DIR=str(tree))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('prepare environment fixture', result.stdout)
+        self.assertEqual((self.state / 'migration-fixture').read_text(), 'complete')
+        receipt = json.loads((self.state / 'upgrades/environment.json').read_text())
+        self.assertEqual(receipt['migrations'], ['0.5.2/001_environment_state'])
+        (self.home / 'calls').unlink()
+        result = self.run_upgrade(KIT_DIR=str(tree))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.calls())
+
     def test_version_only_update_neither_rebuilds_nor_restarts(self):
         result = self.run_upgrade()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -18,7 +18,14 @@ crowsl_upgrade() (
   exec 8>"$STATE_DIR/.upgrade.lock"
   flock -n 8 || fail 'Another crowsl upgrade is running'
   upgrade_state verify || return
+  local migration_plan
+  migration_plan=$(upgrade_state migration-plan) || return
+  if [[ -n "$migration_plan" ]]; then
+    log 'Persisted-state migrations:'
+    printf '%s\n' "$migration_plan"
+  fi
   local name variant tag image status target present expected actual changes=no
+  [[ -z "$migration_plan" ]] || changes=yes
   local names=() image_receipts=()
   local -A variants=() rebuild=() pinned_web=()
   while IFS= read -r name; do
@@ -76,6 +83,7 @@ crowsl_upgrade() (
     notice 'The upgrade interrupts affected running instances and restarts them.'
     confirm_action 'Apply the environment upgrade?' || return
   fi
+  upgrade_state migrate --scope environment || return
   target=$(upgrade_state target) || return
   # Recheck identities after each dependency build: no unnecessary base rebuilds.
   for variant in pi pi-web paperclip; do
@@ -112,6 +120,7 @@ crowsl_upgrade() (
     if ! systemctl --user stop "$(service_name "$name")"; then
       [[ "$(systemctl --user show --property=LoadState --value "$(service_name "$name")")" == not-found ]] || return 1
     fi
+    upgrade_state migrate --scope instance --instance "$name" || return
     podman rm --ignore -f "crowsl-$name" >/dev/null || return
     install -d -m 700 "$STATE_DIR/upgrades/backups/$target" || return
     if [[ ! -f "$STATE_DIR/upgrades/backups/$target/$name.conf" ]]; then

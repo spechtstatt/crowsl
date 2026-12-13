@@ -66,6 +66,7 @@ lib/images.sh
 lib/install.sh
 lib/instances.sh
 lib/manifest.py
+lib/migrations.py
 lib/network_changes.sh
 lib/network_cli.sh
 lib/onboarding.sh
