@@ -209,6 +209,25 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(result, 0, output)
         self.assertNotIn('shared configuration mount', output)
 
+    def test_deep_shared_mount_requires_the_exact_private_read_only_directory(self):
+        private_shared = '/tmp/deep-private/shared'
+        for source, writable, present, status in (
+                (private_shared, False, True, 'PASS'),
+                ('/tmp/other/shared', False, True, 'FAIL'),
+                (private_shared, True, True, 'FAIL'),
+                (private_shared, False, False, 'FAIL')):
+            with self.subTest(source=source, writable=writable, present=present):
+                mounts = [mount for mount in self.engine.inspect['Mounts']
+                          if mount.get('Destination') != '/run/crowsl-shared']
+                if present:
+                    mounts.append({'Source': source, 'Destination': '/run/crowsl-shared', 'RW': writable})
+                assessment = security.Assessment(self.args, shared_directory=private_shared)
+                with redirect_stdout(io.StringIO()):
+                    assessment.inspect_mounts({'Mounts': mounts})
+                shared = [result for result in assessment.results if result[1].startswith('dedicated shared')]
+                self.assertEqual(len(shared), 1)
+                self.assertEqual(shared[0][0], status)
+
     def test_mount_privilege_interface_and_capability_regressions_fail(self):
         self.engine.inspect['HostConfig']['Privileged'] = True
         self.engine.inspect['Mounts'][0]['Source'] = '/wrong/workspace'
