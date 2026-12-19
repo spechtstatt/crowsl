@@ -31,9 +31,7 @@ synthetic next-patch candidate, not a real previous-release/runtime upgrade.
 
 Contributor procedures and dated evidence are in the repository's
 [validation directory](https://github.com/spechtstatt/crowsl/tree/main/docs/development/validation)
-(source checkout only, not included in delivery packages). The retained 2026-11-20 browser-image
-audit is source/registry metadata evidence only; its CroWSL commit was not recorded and it does not
-prove an image was built or run. Record new evidence with exact versions, environment and scope.
+(source checkout only, not included in delivery packages). Record new evidence with exact versions, environment and scope.
 
 See [diagnostics](diagnostics.md) for the limits of live observations,
 [development environments](../images/development/README.md#validation-status) for SDK checks and

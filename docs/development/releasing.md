@@ -1,4 +1,4 @@
-# Publication and release checklist
+# Release checklist
 
 This checklist does not authorize publication. Public source availability is not a support or security guarantee.
 See [current readiness](../status.md) and [security boundaries](../architecture.md).
@@ -22,9 +22,9 @@ Persisted-state migration steps are grouped by the release that introduced them 
 order when needed. The installed version alone does not establish that a migration completed;
 see the [upgrade policy](../upgrades.md) for state preservation and reconciliation.
 
-## Before making the repository public
+## Publication and distribution checks
 
-- [x] The project owner selected **Apache License 2.0**. The canonical text is in `LICENSE`, linked from the
+- [x] The project uses **Apache License 2.0**. The canonical text is in `LICENSE`, linked from the
   README and included in generated delivery packages.
 - [ ] Confirm rights to publish the source and review third-party licensing/attribution requirements separately;
   the project license does not replace licenses for applications and dependencies used in agent images.
@@ -34,9 +34,9 @@ see the [upgrade policy](../upgrades.md) for state preservation and reconciliati
 - [ ] Decide whether to publish a security contact and reporting process. Add a `SECURITY.md` only with an
   owner-approved contact and response expectations; do not invent a private contact address or promise a
   response time. Until then, do not imply that a coordinated disclosure channel exists.
-- [ ] Review the full Git history as well as the complete tracked tree and staged diff for private paths, credentials, certificates/private
-  keys, personal information, and accidentally committed runtime data. Avoid pasting suspected secret contents
-  into issue reports; identify affected file paths and use a private channel if needed.
+- [ ] Review changes and release artifacts for private paths, credentials, certificates/private keys,
+  personal information and accidentally included runtime data. Avoid pasting suspected secrets into issue
+  reports; identify affected paths and use a private channel if needed.
 - [ ] Check documentation, examples, and image recipes for outdated claims and third-party attribution. Confirm
   that pinned third-party downloads and their terms are understood before advertising a finished product.
 - [ ] Keep packaging output out of source control. `.gitignore` excludes `/dist/`; packaging generates
@@ -77,7 +77,7 @@ see the [upgrade policy](../upgrades.md) for state preservation and reconciliati
   private certificates, tokens or sensitive workspace data in public reports.
 - Enable secret scanning/push protection and private vulnerability reporting where available; document
   the reporting channel actually configured. Do not invent a contact or response-time commitment.
-- Add CI for `bash tests/run.sh` and `python3 scripts/package.py`. Keep real Windows/WSL/Podman
+- Run CI for `bash tests/run.sh` and `python3 scripts/package.py`. Keep real Windows/WSL/Podman
   mutation tests opt-in and separate from untrusted pull requests.
 - Use read-only default CI permissions, pin third-party actions and do not expose release secrets to forks.
 - Publish generated archives/checksums as release assets, not tracked source. Label alpha releases
