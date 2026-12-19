@@ -74,6 +74,12 @@ Pi Terminal and Pi WebUI are bundled options in the CroWSL alpha. See
 
 ## Quickstart
 
+<p align="center">
+  <img src="docs/assets/quickstart-comic.png" alt="A crow points to commands for installing Ubuntu WSL, installing CroWSL, entering Ubuntu and running crowsl crow, followed by an agent in a locked sandbox." width="760">
+</p>
+
+The illustration is an overview; follow the steps below for the complete setup.
+
 ### 1. Create your WSL environment
 
 Use a dedicated distribution: CroWSL changes its Windows integration settings. If `Ubuntu` is already
