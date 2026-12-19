@@ -237,10 +237,10 @@ deep_prepare "$@"
             self.report('PASS', 'paperclip: database, socket bridge and real Pi-local agent bootstrap')
             self.report('NOT TESTED', 'paperclip: adapter task execution', 'requires separate provider-backed acceptance')
 
-    def security_probe(self, name, variant, workspace, port):
+    def security_probe(self, name, variant, workspace, port, private):
         args = SimpleNamespace(instance=name, workspace=str(workspace), network='offline',
                                policy_version=2, variant=variant, ui_port=port)
-        assessment = Assessment(args)
+        assessment = Assessment(args, shared_directory=private / 'shared')
         with contextlib.redirect_stdout(io.StringIO()):
             assessment.assess()
         for status, label, detail in assessment.results:
@@ -296,7 +296,7 @@ deep_prepare "$@"
                 agegr = (variant == 'pi-web' and
                          (labels.get('io.crowsl.pi-web') == 'agegr' or tag.endswith('-agegr')))
                 self.browser_probe(name, variant, port, agegr=agegr)
-            self.security_probe(name, variant, workspace, port)
+            self.security_probe(name, variant, workspace, port, private)
         except (ProbeError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, StopIteration, http.client.HTTPException) as error:
             self.report('FAIL', f'{variant}: integration', str(error) or 'unexpected application response')
         finally:
