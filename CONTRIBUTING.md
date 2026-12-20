@@ -8,9 +8,16 @@ as any other change. Coding assistants should also read [AGENTS.md](AGENTS.md).
 
 ## Branch and issue workflow
 
+Create or identify a GitHub issue before implementing changes to the CroWSL
+application. Documentation, assets, and similar non-application changes may
+proceed without an issue. Changes that also affect application behavior still
+require one.
+
 Choose the workflow based on the requested scope. Use issue-based work for an
 individual issue unless milestone-based work is requested. Use milestone-based
-work when working through a milestone. Ask if the intended scope is unclear.
+work when working through a milestone. For an exempt change without an issue,
+use a descriptive branch and pull request, or the existing milestone branch
+when working through that milestone. Ask if the intended scope is unclear.
 
 ### Issue-based work
 
