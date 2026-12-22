@@ -6,9 +6,56 @@ Read the [README](README.md), [architecture](docs/architecture.md) and
 all integrations are validated or supported. AI-assisted contributions need the same review and evidence
 as any other change. Coding assistants should also read [AGENTS.md](AGENTS.md).
 
+## Branch and issue workflow
+
+Create or identify a GitHub issue before implementing changes to the CroWSL
+application. Documentation, assets, and similar non-application changes may
+proceed without an issue. Changes that also affect application behavior still
+require one.
+
+Choose the workflow based on the requested scope. Use issue-based work for an
+individual issue unless milestone-based work is requested. Use milestone-based
+work when working through a milestone. For an exempt change without an issue,
+use a descriptive branch and pull request, or the existing milestone branch
+when working through that milestone. Ask if the intended scope is unclear.
+
+### Issue-based work
+
+1. Create a branch from `main` named `issue-<number>-<short-title>`.
+2. Implement, review and verify the change. Commit and push the branch.
+3. Open a pull request to `main`. Include the issue number and a short description
+   in the title, a closing reference such as `Closes #123` in the description,
+   and the verification results and any limitations.
+4. Once the push and PR creation succeed, remove the worktree if it is clean and
+   contains no other work that must be preserved.
+
+### Milestone-based work
+
+1. Reuse the existing branch for the milestone. If none exists, create
+   `milestones/<milestone-name>` from `main`. Work in a dedicated worktree.
+2. Implement each issue directly on the milestone branch. Review and verify each
+   change, create a descriptive commit, and push the branch after completing it.
+3. If an issue would benefit from separate review or parallel development, create
+   an issue branch from the milestone branch and open a PR targeting the milestone
+   branch. Merge it only after required checks and approvals pass.
+4. Once an issue's changes are merged and pushed to the milestone branch, add the
+   `in milestone branch` label. Keep the issue open until its changes reach `main`.
+   Remove the label if the changes are reverted or the issue is deferred. If the
+   label cannot be applied, report that limitation.
+5. When the intended issues are completed or explicitly deferred, verify the
+   combined milestone branch and open a PR to `main`. Name the PR after the
+   milestone, link to the milestone page, and include a closing reference for each
+   completed issue, such as `Closes #123`. Report verification results and limits.
+6. After the PR is created, remove the worktree if it is clean and contains no
+   other work that must be preserved.
+
+Do not merge a PR into `main` without explicit authorization. If required checks
+fail, approvals are missing, or a decision is needed, leave the PR open and
+describe what remains.
+
 ## Development workflow
 
-1. Work from the repository root on a branch. Keep changes focused; do not edit generated `dist/`
+1. Follow the branch and issue workflow above. Keep changes focused; do not edit generated `dist/`
    output as a substitute for its source. Never commit credentials, certificates, runtime data or caches.
 2. Add focused failure, upgrade and repeated-execution tests where relevant. Use temporary files and
    PATH stubs for host-safe orchestration tests, without redesigning production code solely for mocks.
@@ -36,7 +83,7 @@ as any other change. Coding assistants should also read [AGENTS.md](AGENTS.md).
    and checksums. Inspect the generated tree/archive. Contributor docs and validation records stay
    in the source repository; image-level development instructions are intentional runtime files.
 5. Review the diff, staged files and test results. Commit coherent, verified units with descriptive
-   messages. Open a focused pull request describing behavior changes, test results and outstanding
+   messages. Describe behavior changes, test results and outstanding
    target checks. Do not claim a working integration from scaffolds or mocked tests alone.
 
 ## Implementation principles

@@ -12,10 +12,11 @@ from urllib.parse import urlsplit
 
 
 class Assessment:
-    def __init__(self, args, run=None):
+    def __init__(self, args, run=None, shared_directory=None):
         self.args = args
         self.container = 'crowsl-' + args.instance
         self.run = run or self.command
+        self.shared_directory = shared_directory
         self.results = []
         self.network_none = False
         self.loopback_only = False
@@ -97,9 +98,10 @@ class Assessment:
                        and os.path.realpath(workspace[0].get('Source', '')) == os.path.realpath(self.args.workspace),
                        'workspace is the configured host directory')
         shared = [mount for mount in mounts if mount.get('Destination') == '/run/crowsl-shared']
-        if shared:
+        if shared or self.shared_directory is not None:
             config_home = os.environ.get('XDG_CONFIG_HOME') or str(Path.home() / '.config')
-            expected_shared = os.path.realpath(os.path.join(config_home, 'crowsl', 'shared'))
+            expected_shared = os.path.realpath(self.shared_directory if self.shared_directory is not None
+                                               else os.path.join(config_home, 'crowsl', 'shared'))
             valid_shared = (len(shared) == 1
                             and os.path.realpath(shared[0].get('Source', '')) == expected_shared
                             and shared[0].get('RW') is False)

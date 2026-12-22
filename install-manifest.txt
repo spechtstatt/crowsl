@@ -31,6 +31,7 @@ docs/assets/agent-coordination.svg
 docs/assets/agent-terminal.svg
 docs/assets/crowsl-banner.png
 docs/assets/crowsl-concept.png
+docs/assets/quickstart-comic.png
 docs/diagnostics.md
 docs/images.md
 docs/index.md

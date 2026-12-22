@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import time
 import subprocess
@@ -9,9 +10,14 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+GIT_ENV = dict(os.environ, GIT_CEILING_DIRECTORIES=str(ROOT.parent))
 
 
 class SharedIdentityTests(unittest.TestCase):
+    def git_config(self, target, *args):
+        return subprocess.run(['git', 'config', '--file', str(target), *args],
+                              capture_output=True, text=True, check=True, cwd=target.parents[2])
+
     def run_bash(self, body, *, noninteractive=None):
         with self.subTest():
             temporary = tempfile.TemporaryDirectory()
@@ -23,12 +29,12 @@ class SharedIdentityTests(unittest.TestCase):
             subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Latest Author',
                             '-c', 'user.email=latest@example.test', 'commit', '--allow-empty', '-qm', 'initial'], check=True)
             state = Path(directory) / 'state'
-            env = dict(os.environ, STATE_DIR=str(state), PROJECT=str(repo))
+            env = dict(GIT_ENV, STATE_DIR=str(state), PROJECT=str(repo))
             if noninteractive is not None:
                 env['NON_INTERACTIVE'] = noninteractive
             state_shell = "'" + str(state).replace("'", "'\\''") + "'"
             body = body.replace('"$STATE_DIR', f'"{state}').replace('$STATE_DIR', str(state))
-            script = f'set -Eeuo pipefail\nSTATE_DIR={state_shell}\nsource lib/common.sh\nsource lib/shared_identity.sh\n' + body
+            script = f'set -Eeuo pipefail\nSTATE_DIR={state_shell}\nsource lib/common.sh\nsource lib/shared_identity.sh\ncd "$HOME"\n' + body
             result = subprocess.run(['bash', '-c', script], cwd=ROOT, env=env,
                                     capture_output=True, text=True)
             target = state / 'shared' / '.gitconfig'
@@ -53,7 +59,7 @@ class SharedIdentityTests(unittest.TestCase):
         result, target, _ = self.run_bash('shared_identity_write "A User" "a@example.test"; shared_identity_write Changed changed@example.test || :')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(target.read_text(), '[user]\n\tname = A User\n\temail = a@example.test\n')
-        parsed = subprocess.run(['git', 'config', '--file', str(target), '--get-regexp', '^user\\.'], capture_output=True, text=True, check=True)
+        parsed = self.git_config(target, '--get-regexp', '^user\\.')
         self.assertIn('user.name A User', parsed.stdout)
         self.assertIn('user.email a@example.test', parsed.stdout)
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
@@ -73,8 +79,7 @@ class SharedIdentityTests(unittest.TestCase):
     def test_writer_quotes_git_metacharacters(self):
         result, target, _ = self.run_bash("shared_identity_write 'A # user' 'a@example.test'")
         self.assertEqual(result.returncode, 0, result.stderr)
-        parsed = subprocess.run(['git', 'config', '--file', str(target), '--get', 'user.name'],
-                                capture_output=True, text=True, check=True)
+        parsed = self.git_config(target, '--get', 'user.name')
         self.assertEqual(parsed.stdout.strip(), 'A # user')
 
     def test_yes_does_not_confirm_latest_author_suggestion(self):
@@ -86,8 +91,7 @@ class SharedIdentityTests(unittest.TestCase):
         result, target, _ = self.run_pty('y\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(target.exists())
-        self.assertEqual(subprocess.run(['git', 'config', '--file', str(target), '--get', 'user.email'],
-                                        capture_output=True, text=True, check=True).stdout.strip(),
+        self.assertEqual(self.git_config(target, '--get', 'user.email').stdout.strip(),
                          'latest@example.test')
         self.assertIn('Latest Author', result.stderr)
 
@@ -100,13 +104,12 @@ class SharedIdentityTests(unittest.TestCase):
     def test_interactive_decline_suggestion_then_enter_custom_identity(self):
         result, target, _ = self.run_pty('n\ny\nCustom Author\ncustom@example.test\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(subprocess.run(['git', 'config', '--file', str(target), '--get', 'user.name'],
-                                        capture_output=True, text=True, check=True).stdout.strip(),
+        self.assertEqual(self.git_config(target, '--get', 'user.name').stdout.strip(),
                          'Custom Author')
-        output = result.stderr.replace('\r\n', '\n')
+        output = re.sub(r'\n{3,}', '\n\n', result.stderr.replace('\r\n', '\n'))
         self.assertIn('Email: latest@example.test\n\nUse this Git identity?', output)
         self.assertIn('Use this Git identity? [y/N]: n\n\nSet a custom shared Git identity?', output)
-        self.assertIn('Git author name: Custom Author\nGit author email: custom@example.test\n\nSaved shared Git identity', output)
+        self.assertIn('Git author name: Custom Author\n\nGit author email: custom@example.test\n\nSaved shared Git identity', output)
 
     def test_interactive_yes_does_not_skip_confirmation(self):
         result, target, _ = self.run_pty('n\nn\n', yes=True)
@@ -126,7 +129,7 @@ class SharedIdentityTests(unittest.TestCase):
                         '-qm', 'initial'], check=True)
         state = directory / 'state'
         script = (f"set -Eeuo pipefail\nSTATE_DIR='{state}'\n"
-                  f"source '{ROOT}/lib/common.sh'\nsource '{ROOT}/lib/shared_identity.sh'\n"
+                  f"source '{ROOT}/lib/common.sh'\nsource '{ROOT}/lib/shared_identity.sh'\ncd '{directory}'\n"
                   f"ASSUME_YES={'yes' if yes else 'no'}\n"
                   f"shared_identity_onboard '{repo}'\n")
         master, slave = pty.openpty()

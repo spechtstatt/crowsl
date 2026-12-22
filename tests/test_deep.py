@@ -231,11 +231,19 @@ deep_prepare "$4" sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         self.assertEqual(prepare.call_args.args[1], 'sha256:' + digest)
         probe.assert_called_once()
         security.assert_called_once()
+        self.assertEqual(security.call_args.args[-1], prepare.call_args.args[-1])
         cleanup.assert_called_once()
         self.assertFalse(any(item['status'] == 'FAIL' for item in self.check.results))
         import shutil
         for path in cleanup.call_args.args[-2:]:
             shutil.rmtree(path)
+
+    def test_security_probe_checks_private_shared_directory(self):
+        private = self.home / 'private'
+        with patch.object(deep, 'Assessment') as assessment:
+            assessment.return_value.results = []
+            self.check.security_probe('deep-test', 'pi', self.home, 0, private)
+        self.assertEqual(assessment.call_args.kwargs['shared_directory'], private / 'shared')
 
     def test_readiness_failure_cleans_up_without_running_later_probes(self):
         patches = self.exercise_image()

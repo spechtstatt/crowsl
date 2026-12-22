@@ -1,8 +1,7 @@
 # Browser-image target acceptance
 
 This is a maintained contributor procedure, not a record of successful execution.
-See [current readiness](../../status.md) and the dated
-[source/metadata audit](evidence/2026-11-20-browser-image-audit.md).
+See [current readiness](../../status.md) for validation gaps.
 The [image guide](../../images.md) describes current pins, transport and adapter scope.
 
 ## Opt-in Ubuntu WSL2 acceptance checklist

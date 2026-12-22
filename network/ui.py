@@ -2,7 +2,6 @@
 """Loopback-only raw UI transport to one fixed instance Unix socket."""
 import argparse
 import asyncio
-import contextlib
 import http.client
 import os
 from pathlib import Path
@@ -58,6 +57,14 @@ async def pump(reader, writer):
         pass
 
 
+async def close_writer(writer):
+    writer.close()
+    try:
+        await asyncio.wait_for(writer.wait_closed(), 1)
+    except (OSError, asyncio.TimeoutError):
+        writer.transport.abort()
+
+
 async def forward(reader, writer, endpoint, status=None):
     upstream = None
     try:
@@ -76,12 +83,8 @@ async def forward(reader, writer, endpoint, status=None):
             status.failed(error)
     finally:
         if upstream:
-            upstream.close()
-            with contextlib.suppress(OSError):
-                await upstream.wait_closed()
-        writer.close()
-        with contextlib.suppress(OSError):
-            await writer.wait_closed()
+            await close_writer(upstream)
+        await close_writer(writer)
 
 
 def endpoint(instance):
@@ -133,13 +136,17 @@ async def serve(instance, port):
         task.add_done_callback(clients.discard)
     server = await asyncio.start_server(connect, '127.0.0.1', port, family=socket.AF_INET)
     try:
-        await server.serve_forever()
+        # serve_forever() may itself wait for clients when cancelled.
+        await asyncio.Future()
     finally:
         server.close()
-        await server.wait_closed()
-        for client in clients:
+        # On recent Python versions wait_closed also waits for active clients.
+        # Cancel them first, or a browser WebSocket can block shutdown forever.
+        pending = tuple(clients)
+        for client in pending:
             client.cancel()
-        await asyncio.gather(*clients, return_exceptions=True)
+        await asyncio.gather(*pending, return_exceptions=True)
+        await server.wait_closed()
 
 
 async def run(instance, port, prepare_pi_web=False):

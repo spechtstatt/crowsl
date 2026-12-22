@@ -22,6 +22,7 @@ source lib/workspace.sh
 source lib/instances.sh
 source lib/onboarding.sh
 source lib/upgrade.sh
+policy() { :; }
 load_instance() { INSTANCE_VARIANT=${TEST_VARIANT:-pi}; INSTANCE_UI_PORT=${TEST_UI_PORT:-}; }
 service_action() { printf '%s\n' "$*" >> "$CALLS"; return "${START_EXIT:-0}"; }
 '''
@@ -106,7 +107,8 @@ upgrade_state banner
 id() { echo 1000; }
 function . { ID=ubuntu; }
 ps() { echo systemd; }
-STATE_DIR="$HOME/state"; INSTANCE_DIR="$STATE_DIR/containers"; KIT_DIR="$PWD"
+STATE_DIR="$HOME/crowsl"; INSTANCE_DIR="$STATE_DIR/containers"; KIT_DIR="$PWD"
+policy() { CROWSL_ROOT="$KIT_DIR" XDG_CONFIG_HOME="$HOME" python3 "$KIT_DIR/network/policy.py" "$@"; }
 ensure_state() { mkdir -p "$INSTANCE_DIR"; }
 instance_file() { echo "$INSTANCE_DIR/$1.conf"; }
 init_packages() { :; }; init_rootless() { :; }; ca_refresh() { :; }; proxy_setup() { :; }
@@ -119,6 +121,7 @@ resolve_image() { echo image-tag; }
 configure_instance() {
   printf 'configure:%s\\n' "$*" >> "$CALLS"
   touch "$INSTANCE_DIR/$2.conf"
+  policy initialize --instance "$2" >/dev/null
 }
 crowsl_crow --instance dev --image pi --profile github-copilot --workspace D:/AgentWorkspace --project project
 upgrade_state banner
@@ -371,7 +374,7 @@ echo continued >> "$CALLS"
         with tempfile.TemporaryDirectory() as directory:
             master, slave = pty.openpty()
             calls = Path(directory) / 'calls'
-            env = dict(os.environ, HOME=directory, CALLS=str(calls), NON_INTERACTIVE='no')
+            env = dict(os.environ, HOME=directory, CALLS=str(calls), NON_INTERACTIVE='no', TERM='dumb')
 
             def controlling_terminal():
                 os.setsid()
