@@ -192,3 +192,60 @@ class UiTests(unittest.IsolatedAsyncioTestCase):
                 tcp.close()
                 unix.close()
                 await asyncio.gather(tcp.wait_closed(), unix.wait_closed())
+
+    async def test_server_shutdown_with_open_connection(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'XDG_RUNTIME_DIR': directory}):
+            target = ui.endpoint('one')
+            target.parent.mkdir(parents=True)
+            connected = asyncio.Event()
+            upstream_closed = asyncio.Event()
+            ready = asyncio.Event()
+            address = []
+
+            async def upstream(reader, writer):
+                connected.set()
+                try:
+                    await reader.read()
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+                    upstream_closed.set()
+
+            original = asyncio.start_server
+            async def start(callback, host, port, **kwargs):
+                server = await original(callback, host, port, **kwargs)
+                address.extend(server.sockets[0].getsockname())
+                ready.set()
+                return server
+
+            unix = await asyncio.start_unix_server(upstream, str(target))
+            writer = None
+            task = None
+            try:
+                with patch.object(ui.asyncio, 'start_server', side_effect=start):
+                    task = asyncio.create_task(ui.serve('one', 0))
+                    await asyncio.wait_for(ready.wait(), 2)
+                    reader, writer = await asyncio.open_connection('127.0.0.1', address[1])
+                    await asyncio.wait_for(connected.wait(), 2)
+                    task.cancel()
+                    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3)
+                    await asyncio.wait_for(upstream_closed.wait(), 2)
+                    self.assertEqual(await asyncio.wait_for(reader.read(), 2), b'')
+            finally:
+                if writer:
+                    writer.close()
+                    await writer.wait_closed()
+                if task and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                unix.close()
+                await unix.wait_closed()
+
+    async def test_stalled_writer_close_is_bounded(self):
+        from unittest.mock import AsyncMock, Mock
+        writer = Mock()
+        async def stalled():
+            await asyncio.Event().wait()
+        writer.wait_closed = AsyncMock(side_effect=stalled)
+        await asyncio.wait_for(ui.close_writer(writer), 2)
+        writer.transport.abort.assert_called_once()
