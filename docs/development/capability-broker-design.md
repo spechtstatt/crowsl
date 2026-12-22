@@ -101,6 +101,27 @@ interactive approval request or expose a credential to the agent.
   arguments. Redact errors and redirects, and never forward credentials to an unapproved
   destination. Avoid exposing token values in environment variables to untrusted workers.
 
+### Credential management candidates
+
+Evaluate established credential tools before adding a custom store. Storage, sign-in and
+authorization are separate concerns: the broker must enforce its own operation and target
+grants even when a tool securely stores a more powerful credential. Candidate backends:
+
+| Candidate | Benefits | Constraints to verify |
+| --- | --- | --- |
+| Secret Service provider, such as GNOME Keyring | Existing Linux secret-store interface usable for forge tokens | Headless WSL needs a session bus, provider and unlocked collection accessible to the service; availability and unlock lifecycle must be tested. See [headless Secret Service guidance](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/secretservice-headless.md). |
+| `pass` with GPG | Established encrypted, file-backed secret store usable without a desktop | Requires key setup and an unlock strategy; unattended availability after reboot or expiration is not automatic. See [GCM credential-store documentation](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md). |
+| Git Credential Manager (GCM) | Established HTTPS Git authentication and provider sign-in experience | GCM is not itself a universal secret store: Linux requires a configured backing store. It supports HTTP(S) Git, not SSH, and forge API token use requires separate integration and scope checks. See [GCM](https://github.com/git-ecosystem/git-credential-manager) and its [credential stores](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md). |
+
+Windows Credential Manager is another possible integration, but CroWSL disables broad Windows
+interop and drive automount. Do not rely on Windows Git or relax those boundaries without a
+separate design decision. Compare setup complexity, credentials shared with ordinary WSL
+processes, permissions, backup, token rotation, revocation, startup after WSL restart, locked
+store behavior and real-target availability. SSH keys and host-key verification need their own
+design. A credential store that needs unlocking may require an explicit one-time user action;
+it must fail clearly when locked rather than prompting the agent or silently changing stores.
+Choose a supported default only after these checks; do not build a new vault by default.
+
 ## First capabilities
 
 | Capability | Candidate operations | Scope to authorize |
