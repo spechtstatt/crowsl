@@ -4,7 +4,8 @@ Status: investigation for [issue #40](https://github.com/spechtstatt/crowsl/issu
 This is a proposal, not an implemented feature or a change to the security contract.
 Git and forge operations are the first motivating use cases. Future capabilities could
 include another version control system or transfer of a selected artifact to a configured
-server; this document does not approve or implement those operations.
+server; this document does not approve or implement those operations. Pi model-provider
+login remains outside this work and continues to use the existing instance-local Pi workflow.
 
 ## Existing boundary and decision required
 
@@ -81,14 +82,10 @@ may use a separately protected location; its exact path depends on the selected 
 An initial CLI family could be named `crowsl access` (the name remains open):
 
 ```text
-crowsl access set [NAME]             # guided connection, repositories and operations
+crowsl access set [NAME]             # guided account, repositories and operations
 crowsl access show [NAME]            # effective grants, rule paths and pending changes
 crowsl access reload [NAME]          # apply edited rules explicitly
-crowsl access connections list       # available WSL-wide connections and status
-crowsl access connections add        # guided connection and credential setup
-crowsl access connections show       # metadata and status, never secret values
-crowsl access connections update     # reauthenticate or update a connection
-crowsl access connections remove     # remove a connection with dependency checks
+crowsl access accounts               # list and manage saved forge accounts
 crowsl doctor access [NAME]          # diagnose status and access decisions
 ```
 
@@ -106,6 +103,10 @@ require a browser; explain the failure and allow retry without claiming an authe
 connection. Provide named options for scriptable non-secret selections, but do not guess an
 account, repository or operation in a non-interactive run. Never require secrets in arguments.
 The exact command signatures and credential input mechanisms remain to be designed.
+The account-management entry should support adding, inspecting, reauthenticating and removing
+accounts without requiring an instance; introduce scriptable subcommands if needed. Identify an
+account by provider and server as well as account name. Non-account future capabilities may
+need a different management model without expanding the initial Git and forge scope.
 
 Removing a connection must identify affected instances and must not silently broaden their
 access or delete a credential shared with another connection or external tool. Define explicit
