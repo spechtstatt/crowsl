@@ -81,12 +81,15 @@ may use a separately protected location; its exact path depends on the selected 
 An initial CLI family could be named `crowsl access` (the name remains open):
 
 ```text
-crowsl access connections add     # guided provider and credential setup
-crowsl access connections show    # connection metadata and status, never secret values
-crowsl access show [NAME]         # effective grants, rule paths and pending differences
-crowsl access set [NAME]          # guided selection of connection, targets and operations
-crowsl access reload [NAME]       # apply edited rules explicitly
-crowsl doctor access [NAME]       # diagnostics and access decisions, without secrets
+crowsl access set [NAME]             # guided connection, repositories and operations
+crowsl access show [NAME]            # effective grants, rule paths and pending changes
+crowsl access reload [NAME]          # apply edited rules explicitly
+crowsl access connections list       # available WSL-wide connections and status
+crowsl access connections add        # guided connection and credential setup
+crowsl access connections show       # metadata and status, never secret values
+crowsl access connections update     # reauthenticate or update a connection
+crowsl access connections remove     # remove a connection with dependency checks
+crowsl doctor access [NAME]          # diagnose status and access decisions
 ```
 
 These are illustrative interfaces, not commands currently available. Follow the existing CLI
@@ -95,6 +98,21 @@ of running instances. Guided setup should allow a WSL-wide connection to be reus
 users select which repositories and operations each instance gets. Later, an instance may refer
 to a different connection or credential without changing the agent protocol. Never show a token
 in output, prompt history, process arguments or configuration examples.
+
+`access set` should offer an existing connection or guide creation of one, then let the user
+choose permitted targets and operations before displaying and applying the effective grant.
+It should also offer to disable access. Account sign-in or repository discovery can fail or
+require a browser; explain the failure and allow retry without claiming an authenticated
+connection. Provide named options for scriptable non-secret selections, but do not guess an
+account, repository or operation in a non-interactive run. Never require secrets in arguments.
+The exact command signatures and credential input mechanisms remain to be designed.
+
+Removing a connection must identify affected instances and must not silently broaden their
+access or delete a credential shared with another connection or external tool. Define explicit
+revocation and credential-deletion behavior, including a way to remove instance grants without
+deleting the WSL-wide account. Show pending changes and locked or unavailable credentials without
+revealing their values. Distinguish local configuration checks from explicitly requested remote
+verification; routine status and startup must not modify a repository.
 
 Network rules are additive, so an instance addition cannot narrow permissions already granted
 to all instances. Do not copy that property blindly: if shared rules grant access to repository A
@@ -105,6 +123,27 @@ expansion. Prefer an empty common grant by default. Offline overrides all extern
 Provider-level permissions limit the whole credential; CroWSL rules further limit the actions
 that each instance can request, but cannot make an overprivileged token safe if the broker or
 host is compromised.
+
+### Lifecycle integration
+
+- `crowsl crow`: after the instance and its network choice are known, optionally offer access
+  setup for an online instance. Declining leaves it without broker grants and shows how to
+  configure access later. Re-running `crow` preserves existing grants and credentials without
+  silently broadening them. Runtime-only and non-interactive setup must not prompt or invent access.
+- `crowsl create`: after choosing the network profile, offer the same optional access setup. Reuse
+  existing WSL-wide connections. For offline, skip external access setup and provide no external
+  broker access. The existing start question and start flags remain independent of access setup.
+- `crowsl start` / `restart`: use only already-applied grants; do not prompt for new permissions
+  or silently apply pending edits. Report a locked store or unavailable broker accurately; determine
+  when it should block startup rather than automatically preventing an otherwise usable instance
+  from starting. Disclose and confirm disruption if adding or removing an endpoint requires it.
+- `crowsl network set` / `reload`: switching to offline must disable external broker access even
+  when credentials and rules remain stored. Switching back online must not silently activate
+  permissions not already explicitly granted. Specify atomic transition and failure behavior so
+  failure cannot leave stale broader access.
+- `crowsl delete`: delete the instance's own policy and runtime endpoint with its existing confirmed
+  deletion flow. Preserve WSL-wide connections and credentials used by other instances; determine
+  and disclose the fate of an unreferenced instance-specific credential explicitly.
 
 ## Grants, lifecycle and audit
 
