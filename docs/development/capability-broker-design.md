@@ -68,6 +68,44 @@ confirmation for each operation. Provider permissions, approved repositories and
 and protected branches bound that authority. Do not silently turn a failed operation into an
 interactive approval request or expose a credential to the agent.
 
+### Proposed paths and CLI
+
+Mirror the existing `network` organization under `${XDG_CONFIG_HOME:-$HOME/.config}/crowsl/`.
+For example, `access/connections/` could hold non-secret connection definitions,
+`access/common` shared rules, `access/instances/NAME` instance rules and `access/active/`
+applied snapshots. These names and file formats are proposals, not existing CroWSL paths.
+Keep managed defaults separate from user files, preserve existing user data on upgrade, and
+never place credentials under `shared/` or in policy snapshots. A WSL-only credential store
+may use a separately protected location; its exact path depends on the selected backend.
+
+An initial CLI family could be named `crowsl access` (the name remains open):
+
+```text
+crowsl access connections add     # guided provider and credential setup
+crowsl access connections show    # connection metadata and status, never secret values
+crowsl access show [NAME]         # effective grants, rule paths and pending differences
+crowsl access set [NAME]          # guided selection of connection, targets and operations
+crowsl access reload [NAME]       # apply edited rules explicitly
+crowsl doctor access [NAME]       # diagnostics and access decisions, without secrets
+```
+
+These are illustrative interfaces, not commands currently available. Follow the existing CLI
+conventions for omitted instance names, named options, non-interactive behavior and disruption
+of running instances. Guided setup should allow a WSL-wide connection to be reused, and let
+users select which repositories and operations each instance gets. Later, an instance may refer
+to a different connection or credential without changing the agent protocol. Never show a token
+in output, prompt history, process arguments or configuration examples.
+
+Network rules are additive, so an instance addition cannot narrow permissions already granted
+to all instances. Do not copy that property blindly: if shared rules grant access to repository A
+for every enabled instance, an instance-specific list alone cannot restrict another instance to
+repository B. Define the shared rules' exact inheritance and narrowing semantics before
+implementation, show the resulting effective grants and require explicit application of any
+expansion. Prefer an empty common grant by default. Offline overrides all external grants.
+Provider-level permissions limit the whole credential; CroWSL rules further limit the actions
+that each instance can request, but cannot make an overprivileged token safe if the broker or
+host is compromised.
+
 ## Grants, lifecycle and audit
 
 - Start disabled, with no operations or targets granted. Explicitly enable the service and
