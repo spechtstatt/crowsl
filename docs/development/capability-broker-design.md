@@ -20,9 +20,9 @@ tunnel. A broker endpoint gives a container a host-facing action interface and m
 with this rule even when its operations are narrow. Before implementation, maintainers must
 decide whether to revise that rule to permit a dedicated capability endpoint under an
 explicitly reviewed contract. This proposal does not silently grant an exception, weaken
-the HTTPS proxy, enable private-network access, or change offline behavior. In particular,
-whether a separately granted broker operation is compatible with an `offline` instance is
-an unresolved product and security decision; default to no access until resolved.
+the HTTPS proxy or enable private-network access. An `offline` instance must not receive
+external access through the broker, even when WSL-wide grants exist. Any future local-only
+capability needs a separate review; it must not make external access available indirectly.
 
 ## Proposed model
 
@@ -49,6 +49,25 @@ mount does not make the actions read-only. Project files, agent instructions and
 are untrusted and must never grant access. Provider-side repository permissions and branch
 protection remain independently necessary.
 
+## Configuration and usability
+
+Follow the network workflow's user experience, not its domain-only policy format. A guided
+setup should let a user select a supported connection type, authenticate on the WSL side,
+select repositories and operations, review the resulting access, and explicitly apply it.
+Offer clear status and diagnostics showing configured versus applied access and actionable
+authentication failures. An interactive setup is a usability goal; command names, server
+discovery and the authentication flows still need design and validation.
+
+Use named, human-readable connection and target records for non-secret configuration; a
+record refers to a credential by an opaque identifier, never its value. Reuse an existing
+WSL-wide connection when appropriate. Keep configured definitions distinct from the applied
+snapshot, as with network rules, so installation, ordinary starts and updates cannot silently
+expand access. Enabling or broadening a grant requires an explicit user action; users can
+inspect, change and revoke access. A standing grant authorizes agent calls without a separate
+confirmation for each operation. Provider permissions, approved repositories and operations,
+and protected branches bound that authority. Do not silently turn a failed operation into an
+interactive approval request or expose a credential to the agent.
+
 ## Grants, lifecycle and audit
 
 - Start disabled, with no operations or targets granted. Explicitly enable the service and
@@ -70,9 +89,17 @@ protection remain independently necessary.
   an unknown outcome after a timeout; do not automatically repeat writes. Reconcile remote state
   before retrying and use idempotency mechanisms where supported.
 - Credentials stay in a host-side store available only to the execution component that needs
-  them. Select storage, rotation and unlocking behavior during implementation; never embed
-  secrets in repository files, tool schemas, workspace files, logs or command-line arguments.
-  Redact errors and redirects, and never forward credentials to an unapproved destination.
+  them. Prefer an established OS credential store when it is available to the WSL service,
+  supports the intended unattended lifecycle and can be verified on the target. WSL may not
+  have an unlocked desktop keyring; do not assume one exists. Evaluate a user-owned,
+  permission-restricted WSL credential file as an explicit fallback. It protects against
+  container access only if neither the file nor a way to read it is exposed to the container;
+  it does not protect secrets from other processes running as the same WSL user or a compromised
+  host. Do not claim that encrypting a file with a key stored alongside it adds such protection.
+  Document backup, deletion, rotation, unattended startup, store unavailability and recovery.
+  Never embed secrets in repository files, tool schemas, workspace files, logs or command-line
+  arguments. Redact errors and redirects, and never forward credentials to an unapproved
+  destination. Avoid exposing token values in environment variables to untrusted workers.
 
 ## First capabilities
 
@@ -135,8 +162,8 @@ and web sessions.
 
 ## Suggested implementation sequence and evidence
 
-1. Review the boundary decision and agree on offline behavior, target selection and approval
-   semantics. Define an issue for the narrow broker foundation; keep policy and execution off by
+1. Review the boundary decision, target selection and grant lifecycle. Define an issue for the
+   narrow broker foundation; keep policy and execution off by
    default and avoid changing the existing proxy.
 2. Prototype both Git transport options with local fake services, disposable repositories and
    synthetic credentials. Verify host isolation and precise object/ref transfer before choosing.
@@ -152,5 +179,5 @@ and web sessions.
    each supported pinned agent path. Fixture success does not establish real-target readiness.
 
 This investigation has not implemented or run a broker, a Git transport prototype, or a live
-instance test. Credential storage, process confinement, policy format, offline behavior,
+instance test. Credential storage, process confinement, policy format,
 supported transports, host-key management and the exact implementation milestones remain open.
