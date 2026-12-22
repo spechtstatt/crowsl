@@ -1,0 +1,156 @@
+# Proposed WSL capability broker
+
+Status: investigation for [issue #40](https://github.com/spechtstatt/crowsl/issues/40).
+This is a proposal, not an implemented feature or a change to the security contract.
+Git and forge operations are the first motivating use cases. Future capabilities could
+include another version control system or transfer of a selected artifact to a configured
+server; this document does not approve or implement those operations.
+
+## Existing boundary and decision required
+
+Instances use `Network=none` and a host HTTPS CONNECT proxy with a separate socket and
+applied domain policy per instance. The proxy permits only approved hostnames on port 443
+and filters non-public addresses. Offline instances have no proxy socket. See
+[architecture](../architecture.md), [network access](../network.md),
+[`network/proxy.py`](../../network/proxy.py) and [`lib/instances.sh`](../../lib/instances.sh).
+The proxy is not an authorization service for host actions.
+
+Root `AGENTS.md` currently prohibits mounting a host control socket or generic network
+tunnel. A broker endpoint gives a container a host-facing action interface and may conflict
+with this rule even when its operations are narrow. Before implementation, maintainers must
+decide whether to revise that rule to permit a dedicated capability endpoint under an
+explicitly reviewed contract. This proposal does not silently grant an exception, weaken
+the HTTPS proxy, enable private-network access, or change offline behavior. In particular,
+whether a separately granted broker operation is compatible with an `offline` instance is
+an unresolved product and security decision; default to no access until resolved.
+
+## Proposed model
+
+The WSL user configures named connections, credentials, targets and operation grants once
+for the CroWSL environment. Instances receive no forge tokens or private keys. An
+agent-facing adapter translates its tool calls to a versioned broker protocol; MCP can be
+one adapter, not the broker's trust boundary or a requirement for every image. The broker
+identifies the instance from a dedicated endpoint, not from an instance name in the request,
+authorizes a concrete operation and target, and invokes a capability implementation.
+
+The common broker should provide typed and versioned request/result schemas, authorization,
+execution limits, audit and lifecycle. Capability implementations declare their operations,
+input constraints, target types and effects. Configuration references a named, user-configured
+target rather than accepting arbitrary executables, commands, URLs or host paths. New
+capabilities require their own implementation and security review; a generic arbitrary
+command, HTTP request, raw socket or plugin installation interface would defeat the model.
+There is no need to implement a third-party plugin framework in the first version.
+
+An initial common WSL-wide grant may apply to enabled instances; represent the caller and
+grant separately so that narrower per-instance grants can be added later. Per-instance
+endpoints allow disabling and attribution but do not distinguish individual processes in a
+container: any process with endpoint access can use its granted authority. A read-only socket
+mount does not make the actions read-only. Project files, agent instructions and tool output
+are untrusted and must never grant access. Provider-side repository permissions and branch
+protection remain independently necessary.
+
+## Grants, lifecycle and audit
+
+- Start disabled, with no operations or targets granted. Explicitly enable the service and
+  approve each new or broadened WSL-wide grant; show effective operations and targets before
+  activation. Ordinary startup, image updates and reconnects must not enlarge active grants.
+- Store desired and applied capability policy separately from hostname policies. Validate a
+  versioned snapshot, reject unknown operations or malformed targets, and fail closed on missing,
+  stale or unavailable authorization. Revocation must prevent new requests; define and test how
+  to cancel or complete operations already running. A capability is not implicitly authorized
+  by an allowed network hostname.
+- Bind each endpoint to one instance in host-controlled state; never expose another instance's
+  socket or a shared parent. Protect host-side configuration, secrets and endpoint creation from
+  containers. Enforce message and output bounds, timeouts, concurrency limits and per-operation
+  validation. Restrict service authority and isolate workers; the precise OS isolation remains
+  to be prototyped, not assumed from a separate process or Unix permissions alone.
+- Record caller instance, operation, configured target, grant revision, result and a request ID,
+  without tokens, private keys or sensitive request/response bodies. Audit data must itself have
+  bounded retention and access. Distinguish an operation rejected before execution from one with
+  an unknown outcome after a timeout; do not automatically repeat writes. Reconcile remote state
+  before retrying and use idempotency mechanisms where supported.
+- Credentials stay in a host-side store available only to the execution component that needs
+  them. Select storage, rotation and unlocking behavior during implementation; never embed
+  secrets in repository files, tool schemas, workspace files, logs or command-line arguments.
+  Redact errors and redirects, and never forward credentials to an unapproved destination.
+
+## First capabilities
+
+| Capability | Candidate operations | Scope to authorize |
+| --- | --- | --- |
+| Forge read | List/read issues, milestones, labels and pull requests | Named forge account and repository |
+| Forge write, later | Create/update issues, apply labels, open/update PRs | Named repository and operation; provider permissions still apply |
+| Git fetch | Fetch from a configured remote | Repository, remote and permitted refs; fetch mutates local Git objects and refs |
+| Git write, later | Push a specified branch | Repository, remote and permitted destination refs |
+
+GitHub and Gitea backends should map the common intent to their own APIs, credential
+scopes and supported features; report unsupported operations rather than assuming parity.
+An HTTPS endpoint behind Authelia may require a separately configured approved route; Git
+SSH access alone does not provide API access. Provider permissions are not interchangeable:
+check the exact endpoints and permissions for each server version. Forge responses can contain
+untrusted text and must not be interpreted as instructions or authority.
+
+An eventual artifact-transfer capability would need a separate policy for its named source
+artifact, fixed target, destination path, overwrite behavior, integrity and partial failure.
+It must not inherit Git or forge permissions. Transfer or deployment is outside this investigation.
+
+## Git transport investigation
+
+The shared workspace and its `.git` directory are agent-writable. Git itself warns that
+untrusted repository configuration and hooks can execute shell commands; running a host Git
+command directly in such a checkout is therefore not an acceptable initial design. See
+[Git security guidance](https://git-scm.com/docs/git#_security). Disabling global config
+does not disable repository-local config, and individual command-line hardening switches are
+not a substitute for a confinement boundary.
+
+| Approach | Benefits | Unresolved risks |
+| --- | --- | --- |
+| Host-side Git with isolated broker-managed repository | Host credentials and approved remote stay outside the instance; operations can be narrow | How to safely import/export objects and refs from the agent checkout; untrusted Git object parsing, sandboxing, disk limits, synchronization and credential exposure to workers |
+| Container-side Git with brokered transport | Preserves ordinary local Git workflow and keeps workspace parsing inside the instance | A general credential helper or tunnel can give broad reusable authority; transport must enforce target, operation and ref limits without returning secrets |
+
+Prototype both with disposable repositories and fake credentials before choosing. Prefer a
+broker-owned isolated repository and constrained object/ref exchange for the first candidate,
+but do not treat it as safe until its isolation and object transfer are demonstrated. Explicitly
+define how the selected local commit reaches a broker-owned repository and how fetched objects
+and refs reach the instance without trusting its `.git` configuration. Fetch and applying changes
+to a working tree are different actions: do not automatically merge, reset, overwrite local
+changes or execute hooks. Define non-fast-forward pushes, force pushes, ref deletion, submodules,
+Git LFS, redirects, SSH host-key verification and concurrent modifications explicitly; keep
+unsupported cases rejected rather than silently granting them.
+
+## Agent integration evidence
+
+The bundled Pi Terminal is pinned to 1.5.2; its [upstream README](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/README.md)
+describes extensions, but does not establish an MCP configuration for CroWSL. Pi WebUI
+0.21.0 includes Pi 1.8.0 and `pi-mcp` in its lockfile; its [release notes](https://github.com/agegr/pi-web/releases/tag/v0.21.0)
+describe MCP support. Neither establishes that a broker can be configured or used in a
+CroWSL instance. Paperclip 2026.1106.0 is experimental and CroWSL uses its Pi-local legacy
+runner; [upstream release notes](https://github.com/paperclipai/paperclip/blob/master/releases/v2026.1106.0.md)
+discuss Runner MCP support, not proof for that exact integration. See [image details](../images.md)
+and [`images/pi-web/package-lock.json`](../../images/pi-web/package-lock.json). Test each
+pinned runtime and its actual execution path independently. A minimal in-container CLI plus
+a Pi extension is a candidate alongside MCP; avoid requiring the UI or an arbitrary local
+subprocess to have credential access. Record tested versions and any differences between shell
+and web sessions.
+
+## Suggested implementation sequence and evidence
+
+1. Review the boundary decision and agree on offline behavior, target selection and approval
+   semantics. Define an issue for the narrow broker foundation; keep policy and execution off by
+   default and avoid changing the existing proxy.
+2. Prototype both Git transport options with local fake services, disposable repositories and
+   synthetic credentials. Verify host isolation and precise object/ref transfer before choosing.
+3. Implement and test a minimal read-only capability and agent adapter, then independently add
+   the GitHub/Gitea and Git operations justified by actual workflows. Grant writes only as a
+   separate reviewed change. Do not promise operation parity across providers.
+4. Add host-safe tests for malformed requests, caller spoofing, cross-instance access, forbidden
+   targets, redirects, expired/revoked grants, policy persistence, restart, log redaction,
+   resource exhaustion and uncertain write outcomes. Include adversarial Git config, hooks,
+   helpers, symlinks, refspecs and concurrent workspace changes in transport tests.
+5. With explicit opt-in, validate against a disposable WSL/Podman environment and test forge:
+   actual instance isolation, endpoint lifecycle, host networking, credential isolation and
+   each supported pinned agent path. Fixture success does not establish real-target readiness.
+
+This investigation has not implemented or run a broker, a Git transport prototype, or a live
+instance test. Credential storage, process confinement, policy format, offline behavior,
+supported transports, host-key management and the exact implementation milestones remain open.
