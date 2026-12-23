@@ -8,6 +8,7 @@ It is not a production broker, policy, credential or agent integration test.
 
 import argparse
 import base64
+import getpass
 import json
 import os
 from pathlib import Path
@@ -17,8 +18,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 
 from git_bundle_lab import REF, ingest, sandbox
+from git_remote_lab import remote_git
 
 
 CLIENT = r'''
@@ -83,6 +86,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instance", required=True)
     parser.add_argument("--allow-disposable-instance", action="store_true", required=True)
+    parser.add_argument("--test-github", action="store_true", help="Use and clean up a temporary branch on spechtstatt/tests")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z][a-z0-9-]*", args.instance):
         raise SystemExit("Unsupported instance name")
@@ -100,6 +104,19 @@ def main():
         raise SystemExit("Experiment drop-in already exists; preserve and inspect it")
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     ready = threading.Event()
+    remote_env = None
+    branch = "crowsl-e2e-lab-" + uuid.uuid4().hex[:12]
+    attempted_push = False
+    if args.test_github:
+        token = getpass.getpass("Test repository token: ")
+        if not token:
+            raise SystemExit("No token supplied")
+        remote_env = {"PATH": "/usr/bin:/bin", "LANG": "C", "GIT_CONFIG_NOSYSTEM": "1",
+                      "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+                      "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                      "GIT_CONFIG_VALUE_0": "Authorization: Basic " + base64.b64encode(
+                          ("x-access-token:" + token).encode()).decode()}
+        del token
     with tempfile.TemporaryDirectory(prefix="crowsl-access-experiment-", dir=runtime) as temp:
         socket_dir = Path(temp) / "socket"
         socket_dir.mkdir()
@@ -111,6 +128,7 @@ def main():
         sandbox(broker, incoming, "init", "--bare", "-q", "/broker/repo.git")
 
         def serve():
+            nonlocal attempted_push
             with socket.socket(socket.AF_UNIX) as server:
                 server.bind(str(endpoint))
                 os.chmod(endpoint, 0o600)
@@ -127,6 +145,16 @@ def main():
                             source = Path(temp) / "fixture.bundle"
                             source.write_bytes(base64.b64decode(request["bundle"], validate=True))
                             ingest(broker, source, REF, request["oid"])
+                            if remote_env is not None:
+                                remote = "https://github.com/spechtstatt/tests.git"
+                                attempted_push = True
+                                remote_git(broker, remote_env, "push", "-q", remote, f"{REF}:refs/heads/{branch}")
+                                remote_git(broker, remote_env, "fetch", "-q", "--no-tags", remote,
+                                           f"refs/heads/{branch}:refs/crowsl/remote")
+                                fetched = remote_git(broker, remote_env, "rev-parse", "refs/crowsl/remote")
+                                if fetched != request["oid"]:
+                                    raise RuntimeError("Remote commit did not match")
+                                print("PASS: WSL fixture worker pushed and fetched the agent commit on GitHub", flush=True)
                             sandbox(broker, incoming, "--git-dir=/broker/repo.git", "bundle", "create", "/broker/return.bundle", REF)
                             reply = {"decision": "allow", "bundle": base64.b64encode((broker / "return.bundle").read_bytes()).decode()}
                         else:
@@ -158,11 +186,18 @@ def main():
         finally:
             if started:
                 command("systemctl", "--user", "stop", service, check=False)
+            if attempted_push:
+                try:
+                    remote_git(broker, remote_env, "push", "-q", "https://github.com/spechtstatt/tests.git",
+                               f":refs/heads/{branch}")
+                    print("PASS: temporary GitHub test branch removed", flush=True)
+                except Exception:
+                    print(f"CLEANUP REQUIRED: remove temporary branch {branch}", flush=True)
             drop_in.unlink(missing_ok=True)
             if made_dir:
                 drop_dir.rmdir()
             command("systemctl", "--user", "daemon-reload", check=False)
-    print("LIMIT: test-only override/stub; no production broker, remote Git, credentials or offline policy tested")
+    print("LIMIT: test-only override/stub; production broker, credential isolation and offline policy not tested")
 
 
 if __name__ == "__main__":
