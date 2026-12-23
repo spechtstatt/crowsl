@@ -294,6 +294,16 @@ two denied requests passed, direct external socket access failed, and Podman rep
 not an implementation of `crowsl access`, a real policy or agent tool, and it did not test
 credentials, Git through the endpoint, or an offline CroWSL instance. The initial start required
 activating the WSL lab's `network-online.target` and reported missing Pi provider credentials.
+After the temporary drop-in was removed, changing that instance to its existing offline profile
+and starting it produced a `Network=none` container with no access socket. This establishes the
+current baseline only; offline enforcement for the proposed broker does not yet exist.
+
+A subsequent run of that temporary override exchanged a local fixture Git bundle from inside
+the CroWSL Pi container through the synthetic endpoint into an isolated broker-owned bare
+repository and returned it to an agent-side incoming ref. The commit ID matched, the agent's
+dirty tracked file was preserved and the mounted endpoint directory contained only the socket.
+It did not perform a remote Git operation through the endpoint or test credential exposure,
+real authorization, agent tool discovery, concurrency or production lifecycle management.
 
 ## Agent integration evidence
 

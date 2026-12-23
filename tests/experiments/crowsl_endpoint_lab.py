@@ -7,18 +7,23 @@ It is not a production broker, policy, credential or agent integration test.
 """
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 
+from git_bundle_lab import REF, ingest, sandbox
+
 
 CLIENT = r'''
-import json, socket
+import base64, json, os, pathlib, socket, subprocess, tempfile
+assert os.listdir('/run/crowsl-access') == ['access.sock']
 def ask(operation, target):
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(3)
@@ -28,13 +33,42 @@ def ask(operation, target):
 assert ask('inspect', 'approved') == 'allow'
 assert ask('push', 'approved') == 'deny'
 assert ask('inspect', 'other') == 'deny'
+with tempfile.TemporaryDirectory(prefix='crowsl-agent-git-') as tmp:
+    def git(*args):
+        return subprocess.run(['git', *args], cwd=tmp, check=True, text=True, capture_output=True).stdout.strip()
+    git('init', '-q', '--initial-branch=crowsl-task')
+    git('config', 'user.name', 'Fixture')
+    git('config', 'user.email', 'fixture@example.invalid')
+    tracked = pathlib.Path(tmp) / 'tracked.txt'
+    tracked.write_text('committed\n')
+    git('add', 'tracked.txt')
+    git('commit', '-qm', 'fixture')
+    oid = git('rev-parse', 'HEAD')
+    bundle = pathlib.Path(tmp) / 'out.bundle'
+    git('bundle', 'create', str(bundle), 'refs/heads/crowsl-task')
+    tracked.write_text('uncommitted\n')
+    payload = {'operation': 'git.fixture', 'target': 'approved', 'oid': oid,
+               'bundle': base64.b64encode(bundle.read_bytes()).decode()}
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(30)
+        s.connect('/run/crowsl-access/access.sock')
+        s.sendall(json.dumps(payload).encode() + b'\n')
+        with s.makefile('rb') as stream:
+            reply = json.loads(stream.readline(2 * 1024 * 1024))
+    assert reply['decision'] == 'allow'
+    returned = pathlib.Path(tmp) / 'returned.bundle'
+    returned.write_bytes(base64.b64decode(reply['bundle'], validate=True))
+    git('fetch', '-q', '--no-tags', str(returned), 'refs/heads/crowsl-task:refs/crowsl/incoming')
+    assert git('rev-parse', 'refs/crowsl/incoming') == oid
+    assert git('rev-parse', 'HEAD') == oid
+    assert tracked.read_text() == 'uncommitted\n'
 try:
     socket.create_connection(('1.1.1.1', 443), timeout=2)
 except OSError:
     pass
 else:
     raise AssertionError('unexpected direct external connection')
-print('PASS: actual CroWSL Pi container reached its fixture endpoint and denials worked')
+print('PASS: CroWSL Pi container exchanged a Git bundle with the fixture; dirty worktree preserved')
 '''
 
 
@@ -67,7 +101,14 @@ def main():
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     ready = threading.Event()
     with tempfile.TemporaryDirectory(prefix="crowsl-access-experiment-", dir=runtime) as temp:
-        endpoint = Path(temp) / "access.sock"
+        socket_dir = Path(temp) / "socket"
+        socket_dir.mkdir()
+        endpoint = socket_dir / "access.sock"
+        broker = Path(temp) / "broker"
+        broker.mkdir()
+        incoming = Path(temp) / "initial"
+        incoming.mkdir()
+        sandbox(broker, incoming, "init", "--bare", "-q", "/broker/repo.git")
 
         def serve():
             with socket.socket(socket.AF_UNIX) as server:
@@ -76,13 +117,22 @@ def main():
                 server.listen(4)
                 server.settimeout(60)
                 ready.set()
-                for _ in range(3):
+                for _ in range(4):
                     conn, _ = server.accept()
                     with conn:
-                        conn.settimeout(5)
-                        request = json.loads(conn.recv(4096))
-                        allowed = request == {"operation": "inspect", "target": "approved"}
-                        conn.sendall(json.dumps({"decision": "allow" if allowed else "deny"}).encode())
+                        conn.settimeout(30)
+                        with conn.makefile("rb") as stream:
+                            request = json.loads(stream.readline(2 * 1024 * 1024))
+                        if request.get("operation") == "git.fixture" and request.get("target") == "approved":
+                            source = Path(temp) / "fixture.bundle"
+                            source.write_bytes(base64.b64decode(request["bundle"], validate=True))
+                            ingest(broker, source, REF, request["oid"])
+                            sandbox(broker, incoming, "--git-dir=/broker/repo.git", "bundle", "create", "/broker/return.bundle", REF)
+                            reply = {"decision": "allow", "bundle": base64.b64encode((broker / "return.bundle").read_bytes()).decode()}
+                        else:
+                            allowed = request == {"operation": "inspect", "target": "approved"}
+                            reply = {"decision": "allow" if allowed else "deny"}
+                        conn.sendall(json.dumps(reply).encode() + b"\n")
 
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
@@ -92,7 +142,7 @@ def main():
         drop_dir.mkdir(mode=0o700, exist_ok=True)
         started = False
         try:
-            drop_in.write_text(f"[Container]\nVolume={temp}:/run/crowsl-access:ro\n")
+            drop_in.write_text(f"[Container]\nVolume={socket_dir}:/run/crowsl-access:ro\n")
             command("systemctl", "--user", "daemon-reload")
             started = True
             command("systemctl", "--user", "start", service)
@@ -112,7 +162,7 @@ def main():
             if made_dir:
                 drop_dir.rmdir()
             command("systemctl", "--user", "daemon-reload", check=False)
-    print("LIMIT: test-only override and stub; no production broker, Git, credentials or offline policy tested")
+    print("LIMIT: test-only override/stub; no production broker, remote Git, credentials or offline policy tested")
 
 
 if __name__ == "__main__":
