@@ -1,13 +1,15 @@
 # Proposed WSL capability broker
 
 Status: investigation for [issue #40](https://github.com/spechtstatt/crowsl/issues/40).
-This is a proposal, not an implemented feature or a change to the security contract.
+This is a proposal, not an implemented feature. This branch also proposes the corresponding
+limited change to the security contract in root `AGENTS.md`; it is not effective on `main`
+unless that change is merged.
 Git and forge operations are the first motivating use cases. Future capabilities could
 include another version control system or transfer of a selected artifact to a configured
 server; this document does not approve or implement those operations. Pi model-provider
 login remains outside this work and continues to use the existing instance-local Pi workflow.
 
-## Existing boundary and decision required
+## Existing boundary and proposed exception
 
 Instances use `Network=none` and a host HTTPS CONNECT proxy with a separate socket and
 applied domain policy per instance. The proxy permits only approved hostnames on port 443
@@ -16,12 +18,11 @@ and filters non-public addresses. Offline instances have no proxy socket. See
 [`network/proxy.py`](../../network/proxy.py) and [`lib/instances.sh`](../../lib/instances.sh).
 The proxy is not an authorization service for host actions.
 
-Root `AGENTS.md` currently prohibits mounting a host control socket or generic network
-tunnel. A broker endpoint gives a container a host-facing action interface and may conflict
-with this rule even when its operations are narrow. Before implementation, maintainers must
-decide whether to revise that rule to permit a dedicated capability endpoint under an
-explicitly reviewed contract. This proposal does not silently grant an exception, weaken
-the HTTPS proxy or enable private-network access. An `offline` instance must not receive
+The previous root `AGENTS.md` prohibited mounting a host control socket or generic network
+tunnel. This branch proposes an explicit exception for a dedicated per-instance `crowsl access`
+endpoint with named operations, configured targets and an applied policy; the prohibition on
+general host control sockets and tunnels remains. The change requires review and does not
+weaken the HTTPS proxy or itself enable private-network access. An `offline` instance must not receive
 external access through the broker, even when WSL-wide grants exist. Any future local-only
 capability needs a separate review; it must not make external access available indirectly.
 
@@ -261,7 +262,7 @@ and web sessions.
 
 ## Suggested implementation sequence and evidence
 
-1. Review the boundary decision, target selection and grant lifecycle. Define an issue for the
+1. Review the proposed boundary, target selection and grant lifecycle. Define an issue for the
    narrow broker foundation; keep policy and execution off by
    default and avoid changing the existing proxy.
 2. Prototype both Git transport options with local fake services, disposable repositories and
