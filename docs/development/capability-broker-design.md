@@ -249,9 +249,41 @@ On 2026-12-23, a disposable WSL distribution imported from the user's Ubuntu bas
 ran a benign local fixture: a one-commit Git bundle was verified and fetched into a separate
 bare repository, and the commit IDs matched. This confirms only a basic data-transfer path;
 it did not test a hostile checkout or bundle, worker confinement, concurrency, credentials,
-remote fetch/push, or the reverse path into an instance. The fixture used temporary local
-repositories and no real remote. A functioning bundle is not evidence that the broker design
-is secure.
+remote fetch/push, or the reverse path into an instance.
+
+A later 2026-12-23 WSL experiment used
+[`tests/experiments/git_bundle_lab.py`](../../tests/experiments/git_bundle_lab.py) to import
+one fixed ref from a copied bundle into a bubblewrap-isolated, broker-owned bare repository,
+then export it to an agent-side incoming ref without changing a dirty working tree. Seven
+fixture requests involving unexpected refs, stale IDs, a symlink, invalid or oversized input
+were rejected; agent-side hook/config markers did not execute and the worker could not see a
+fixture host path. This tests those exact cases, not general Git parser safety, concurrent
+changes, intermediate symlinks, resource exhaustion or all malicious repository settings.
+
+In the same disposable WSL distribution,
+[`tests/experiments/git_remote_lab.py`](../../tests/experiments/git_remote_lab.py) imported a
+selected fixture commit, used an isolated network-enabled worker and a scoped token to push
+and fetch a temporary branch on the user's private test repository, compared commit IDs and
+removed the branch. The token was not stored in Git config, but the worker's environment
+contained the authorization header; the test does not establish protection from other processes
+with the same WSL user or prove credential isolation from a real CroWSL instance. No full broker,
+policy, agent integration or Gitea transport was tested.
+
+The network-enabled worker shares the WSL network namespace: its fixed Git command names the
+test repository, but this experiment does not constrain egress, verify redirects, or stop a
+compromised worker from using other destinations. The bundle fixture exposes the entire temporary
+broker directory to its worker, not a production-grade restricted object store. Bundle export
+runs on the simulated agent side, outside the worker. Source review also identified untested
+atomic ref promotion, non-fast-forward handling, concurrent source changes and corrupted object
+packs. None of the research scripts is production code.
+
+[`tests/experiments/endpoint_lab.py`](../../tests/experiments/endpoint_lab.py) additionally ran
+an in-memory authorization stub in WSL and a rootless Podman container with `Network=none`,
+dropped capabilities and a read-only mount of one fixture socket directory. The container used
+the socket for an allowed request, saw two requests denied and could not directly connect to an
+external IP. A separate offline fixture had no socket mount. This is a topology smoke test, not
+evidence of production authentication, robust protocol framing, revocation or isolation from
+other processes. The fixture did not run through a CroWSL instance or use real credentials.
 
 ## Agent integration evidence
 
@@ -286,6 +318,6 @@ and web sessions.
    actual instance isolation, endpoint lifecycle, host networking, credential isolation and
    each supported pinned agent path. Fixture success does not establish real-target readiness.
 
-This investigation has not implemented or run a broker, a confined Git transport prototype,
-or a live CroWSL instance test. Credential storage, process confinement, policy format,
+This investigation has not implemented or run a production broker or a live CroWSL access
+integration. Credential storage, production process confinement, policy format,
 supported transports, host-key management and the exact implementation milestones remain open.
