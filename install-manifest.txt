@@ -50,6 +50,7 @@ images/pi-web/Containerfile
 images/pi-web/package-lock.json
 images/pi-web/package.json
 images/pi/Containerfile
+images/pi/crowsl-access-client.py
 images/pi/crowsl-shared-instructions.mjs
 images/pi/proxy-entrypoint.sh
 install-manifest.txt
@@ -79,6 +80,12 @@ lib/upgrade.sh
 lib/upgrade_state.py
 lib/workspace.sh
 migrations/0.5.2/001_network_user_files.py
+network/access_broker.py
+network/access_git.py
+network/access_policy.py
+network/access_protocol.py
+network/access_remote.py
+network/access_state.py
 network/agent_setup.py
 network/container_state.py
 network/inspection.py
