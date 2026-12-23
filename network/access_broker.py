@@ -16,6 +16,7 @@ import socket
 import stat
 import tempfile
 import threading
+import time
 from typing import BinaryIO, Callable
 
 import access_policy
@@ -25,6 +26,21 @@ import access_state
 
 class BrokerError(RuntimeError):
     """The experimental endpoint could not be safely started or served."""
+
+
+class _DeadlineReader:
+    """Bound the entire request, including clients that send a byte at a time."""
+
+    def __init__(self, connection, timeout):
+        self.connection = connection
+        self.deadline = time.monotonic() + timeout
+
+    def read(self, size):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request deadline exceeded")
+        self.connection.settimeout(remaining)
+        return self.connection.recv(size)
 
 
 class AccessBroker:
@@ -164,8 +180,9 @@ class AccessBroker:
         connection.settimeout(self.client_timeout)
         request_id = "invalid"
         try:
-            with connection.makefile("rb", buffering=0) as source, tempfile.TemporaryFile("w+b") as payload:
-                request = access_protocol.read_request_frame(source, payload)
+            with tempfile.TemporaryFile("w+b") as payload:
+                request = access_protocol.read_request_frame(
+                    _DeadlineReader(connection, self.client_timeout), payload)
                 request_id = request["id"]
                 try:
                     profile = self.network_profile_for_instance(self.instance)
@@ -184,6 +201,7 @@ class AccessBroker:
                                error={"code": "access_denied", "message": "Access denied"})
                     return
                 payload.seek(0)
+                connection.settimeout(self.client_timeout)
                 try:
                     result, response_payload = self.operation_handler(request, target_url, payload)
                     response = access_protocol.build_response(request_id, result=result,

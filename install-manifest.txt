@@ -54,6 +54,7 @@ images/pi/crowsl-access-client.py
 images/pi/crowsl-shared-instructions.mjs
 images/pi/proxy-entrypoint.sh
 install-manifest.txt
+lib/access_cli.sh
 lib/agent_setup.sh
 lib/certificates.sh
 lib/cli.sh
@@ -81,7 +82,9 @@ lib/upgrade_state.py
 lib/workspace.sh
 migrations/0.5.2/001_network_user_files.py
 network/access_broker.py
+network/access_cli.py
 network/access_git.py
+network/access_handler.py
 network/access_policy.py
 network/access_protocol.py
 network/access_remote.py

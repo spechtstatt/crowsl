@@ -39,3 +39,18 @@ opt-in.
 
 These results validate protocol, policy, state, bundle, broker and client
 primitives. They do not establish an integrated feature or private-network safety.
+
+## Additional prototype work
+
+A candidate filtered remote transport was evaluated on the disposable WSL lab.
+Bubblewrap's rootless network namespace rejected the attempt to enable loopback
+with `EPERM`, so the proposed local HTTP proxy adapter could not start. The
+candidate was not retained in the runtime module; `access_remote.py` still uses
+host networking and must not be wired to an instance. A transport compatible with
+rootless WSL and its direct-network isolation remains necessary.
+
+Experimental configuration and credential helpers and an operation handler are
+present as unconnected modules. Credentials are bound to an exact repository URL;
+policy activation requires the trusted instance network profile. These modules
+are not exposed through `crowsl` and do not start a service. The handler uses a
+fresh private bare repository per operation, but has no total storage quota.

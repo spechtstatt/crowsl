@@ -177,6 +177,21 @@ class BrokerFixture(unittest.TestCase):
         self.assertEqual(response['error']['code'], 'invalid_request')
         self.assertEqual(self.calls, [])
 
+    def test_slow_client_cannot_extend_request_deadline(self):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(2)
+            client.connect(str(self.socket_path))
+            for byte in b'{"version":':
+                try:
+                    client.sendall(bytes([byte]))
+                except OSError:
+                    break
+                time.sleep(0.06)
+            response = json.loads(client.makefile('rb').readline())
+        self.assertEqual(response['error']['code'], 'invalid_request')
+        response, _ = self.call(self.request())
+        self.assertTrue(response['ok'])
+
     def test_handler_exception_is_sanitized(self):
         self.broker.close()
         self.thread.join(1)
