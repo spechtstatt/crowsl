@@ -245,6 +245,14 @@ changes or execute hooks. Define non-fast-forward pushes, force pushes, ref dele
 Git LFS, redirects, SSH host-key verification and concurrent modifications explicitly; keep
 unsupported cases rejected rather than silently granting them.
 
+On 2026-12-23, a disposable WSL distribution imported from the user's Ubuntu base template
+ran a benign local fixture: a one-commit Git bundle was verified and fetched into a separate
+bare repository, and the commit IDs matched. This confirms only a basic data-transfer path;
+it did not test a hostile checkout or bundle, worker confinement, concurrency, credentials,
+remote fetch/push, or the reverse path into an instance. The fixture used temporary local
+repositories and no real remote. A functioning bundle is not evidence that the broker design
+is secure.
+
 ## Agent integration evidence
 
 The bundled Pi Terminal is pinned to 1.5.2; its [upstream README](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/README.md)
@@ -278,6 +286,6 @@ and web sessions.
    actual instance isolation, endpoint lifecycle, host networking, credential isolation and
    each supported pinned agent path. Fixture success does not establish real-target readiness.
 
-This investigation has not implemented or run a broker, a Git transport prototype, or a live
-instance test. Credential storage, process confinement, policy format,
+This investigation has not implemented or run a broker, a confined Git transport prototype,
+or a live CroWSL instance test. Credential storage, process confinement, policy format,
 supported transports, host-key management and the exact implementation milestones remain open.
