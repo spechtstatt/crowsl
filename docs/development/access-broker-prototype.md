@@ -54,3 +54,28 @@ present as unconnected modules. Credentials are bound to an exact repository URL
 policy activation requires the trusted instance network profile. These modules
 are not exposed through `crowsl` and do not start a service. The handler uses a
 fresh private bare repository per operation, but has no total storage quota.
+
+## Rootless Podman transport experiment
+
+On 2026-12-23, `tests/experiments/podman_access_transport.py` ran in the
+`crowsl-git-poc-296fd415` Ubuntu WSL lab with the existing Pi image. A rootless
+`podman run --network none --userns keep-id` container connected to its local
+proxy; direct TCP to 1.1.1.1:443 failed with errno 101. The host relay rejected
+an example.com request and forwarded a github.com:443 request to a resolved
+public address. `git ls-remote https://github.com/git/git.git HEAD` completed
+through the relay with TLS inside the container. This was an unauthenticated
+read; private GitHub credentials, push, Gitea, denial races, resource limits,
+container cleanup on failure and the shipped worker were not exercised.
+
+This supports a Podman-based worker as a direction; it does not change the
+existing host-networked worker or validate the complete broker boundary. The
+experiment uses an existing Pi image and a research relay. Production would need
+a trusted pinned worker image, bounded relay and storage, scoped credentials,
+trusted instance policy integration and lifecycle handling.
+
+A standalone experimental relay now enforces a canonical host and port, filters
+DNS results to public addresses and connects to the selected numeric address.
+It bounds concurrent clients, headers, DNS/connect time, connection lifetime and
+bytes, and removes only its own socket. The relay is not yet connected to the
+Podman experiment or the remote worker; fixture tests do not establish end-to-end
+broker safety.

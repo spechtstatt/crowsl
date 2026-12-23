@@ -71,6 +71,14 @@ class AccessCliTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "origin")
         self.assertNotIn("secret-token", result.stdout)
 
+    def test_removing_missing_credential_reports_error_without_traceback(self):
+        access_cli._write_credential(self.root, "other", "https://github.com/acme/widget.git",
+                                     "alice", "secret-token")
+        result = self.run_cli("credential", "remove", "missing")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential is missing", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_credential_symlink_is_rejected(self):
         if os.name == "nt":
             self.skipTest("Windows symlink creation requires elevated privileges")

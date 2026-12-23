@@ -68,7 +68,7 @@ def _target_url(value: str) -> str:
     return compiled["targets"]["target"]
 
 
-def read_credential(root: str | os.PathLike, target: str, expected_url: str) -> dict:
+def read_credential(root: str | os.PathLike, target: str, expected_url: str) -> tuple[str, str]:
     """Return a validated credential record for trusted broker code."""
     target = _name(target)
     expected_url = _target_url(expected_url)
@@ -206,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
             path = _credential_dir(args.root, create=False) / f"{target}.json"
             if path.is_symlink():
                 raise CliError("credential file must not be a symlink")
+            if not path.exists():
+                raise CliError("credential is missing")
             _private(path)
             path.unlink()
             print(f"Removed credential for target {target}.")

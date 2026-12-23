@@ -87,6 +87,7 @@ network/access_git.py
 network/access_handler.py
 network/access_policy.py
 network/access_protocol.py
+network/access_relay.py
 network/access_remote.py
 network/access_state.py
 network/agent_setup.py
