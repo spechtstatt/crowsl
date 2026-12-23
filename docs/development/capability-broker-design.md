@@ -285,6 +285,16 @@ external IP. A separate offline fixture had no socket mount. This is a topology 
 evidence of production authentication, robust protocol framing, revocation or isolation from
 other processes. The fixture did not run through a CroWSL instance or use real credentials.
 
+A separate opt-in [`tests/experiments/crowsl_endpoint_lab.py`](../../tests/experiments/crowsl_endpoint_lab.py)
+run used a freshly installed CroWSL 0.5.2 Pi instance in the same disposable WSL distribution.
+It stopped the instance, mounted a synthetic socket through a temporary Quadlet drop-in,
+started the existing service, and reached the stub from inside the container. One allowed and
+two denied requests passed, direct external socket access failed, and Podman reported
+`Network=none`. The drop-in was removed and the instance returned to stopped state. This is
+not an implementation of `crowsl access`, a real policy or agent tool, and it did not test
+credentials, Git through the endpoint, or an offline CroWSL instance. The initial start required
+activating the WSL lab's `network-online.target` and reported missing Pi provider credentials.
+
 ## Agent integration evidence
 
 The bundled Pi Terminal is pinned to 1.5.2; its [upstream README](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/README.md)
