@@ -28,9 +28,18 @@ UNIT
 }
 
 show_ui_endpoint() {
-  local name=$1 availability=${2:-'available while running'}
+  local name=$1 availability=${2:-} state
   load_instance "$name"
   if [[ -n "${INSTANCE_UI_PORT:-}" ]]; then
-    printf '%s URL: %s (%s)\n' "$(instance_app_label)" "$(instance_ui_url "$name")" "$availability"
+    state=$(timeout 2s systemctl --user is-active "$(service_name "$name")" 2>/dev/null || :)
+    if [[ -z "$availability" ]]; then
+      case "$state" in
+        active) availability='available while running' ;;
+        inactive) availability='inactive' ;;
+        failed) availability='failed' ;;
+        *) availability='availability unknown' ;;
+      esac
+    fi
+    printf '%s URL: %s (%s)\n' "$(instance_app_label)" "$(instance_ui_url "$name" "$state")" "$availability"
   fi
 }
