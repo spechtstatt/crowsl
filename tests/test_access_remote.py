@@ -18,6 +18,13 @@ class AccessRemoteTests(unittest.TestCase):
     username = 'fixture-user'
     token = 'secret-token-fixture'
 
+    def setUp(self):
+        self.image_env = patch.dict(os.environ, {'CROWSL_ACCESS_WORKER_IMAGE_ID': 'sha256:' + 'c' * 64})
+        self.image_env.start()
+
+    def tearDown(self):
+        self.image_env.stop()
+
     def repo(self, root):
         path = Path(root) / 'broker.git'
         path.mkdir(mode=0o700)
@@ -47,12 +54,24 @@ class AccessRemoteTests(unittest.TestCase):
                 self.assertEqual(credentials.stat().st_mode & 0o777, 0o700)
                 self.assertEqual((credentials / 'credentials.json').stat().st_mode & 0o777, 0o600)
                 self.assertEqual((credentials / 'helper').stat().st_mode & 0o777, 0o500)
+            podman = Path(temp) / 'podman'
+            podman.write_text('#!/bin/sh\nexit 0\n')
+            podman.chmod(0o700)
+            ca_bundle = Path(temp) / 'ca-certificates.crt'
+            ca_bundle.write_text('test CA bundle')
             command = access_remote._worker_command(
-                Path('/broker.git'), credentials, '/usr/bin/git', '/usr/bin/bwrap',
-                '/usr/bin/prlimit', ['fetch', self.target, f'{self.ref}:{self.ref}'])
-            self.assertIn('--share-net', command)
-            self.assertIn('--ro-bind', command)
-            self.assertIn(str(credentials), command)
+                Path('/broker.git'), credentials, str(podman), None,
+                ['fetch', self.target, f'{self.ref}:{self.ref}'], ca_bundle=ca_bundle)
+            self.assertIn('--network=none', command)
+            self.assertIn('--cap-drop=ALL', command)
+            self.assertIn('--security-opt=no-new-privileges', command)
+            self.assertIn('--read-only', command)
+            self.assertNotIn('--share-net', command)
+            self.assertNotIn(self.target, command)
+            self.assertIn(str(credentials) + ':/credential:ro', command)
+            self.assertIn(str(ca_bundle) + ':/run/crowsl/ca.crt:ro', command)
+            self.assertIn('SSL_CERT_FILE=/run/crowsl/ca.crt', command)
+            self.assertIn('GIT_SSL_CAINFO=/run/crowsl/ca.crt', command)
             self.assertNotIn(self.token, ' '.join(command))
             self.assertNotIn(self.username, ' '.join(command))
             self.assertNotIn('secret-token-fixture', access_remote._HELPER)
@@ -123,16 +142,81 @@ class AccessRemoteTests(unittest.TestCase):
     def test_worker_paths_and_timeout_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:
             credentials = access_remote._private_credential_dir(temp, self.username, self.token, self.target)
-            binaries = []
-            for name in ('git', 'bwrap', 'prlimit'):
-                path = Path(temp) / name
-                path.write_bytes(b'')
-                binaries.append(str(path))
             repo = self.repo(temp)
+            podman = Path(temp) / 'podman'
+            podman.write_text('#!/bin/sh\nexit 0\n')
+            podman.chmod(0o700)
+            ca_bundle = Path(temp) / 'ca-certificates.crt'
+            ca_bundle.write_text('test CA bundle')
             with self.assertRaises(access_remote.RemoteGitError):
-                access_remote._worker_command(repo, credentials, *binaries, [])
+                access_remote._worker_command(repo, credentials, str(Path(temp) / 'missing'), None, [])
             with self.assertRaises(access_remote.RemoteGitError):
-                access_remote._run(repo, credentials, *binaries, [], timeout=1000)
+                access_remote._worker_command(repo, credentials, str(podman), None, [],
+                                               image='untrusted/worker:latest', ca_bundle=ca_bundle)
+            with patch.dict(os.environ, {'CROWSL_ACCESS_WORKER_IMAGE_ID': 'localhost/worker:latest'}):
+                with self.assertRaisesRegex(access_remote.RemoteGitError, 'image identity'):
+                    access_remote._worker_command(repo, credentials, str(podman), None, [],
+                                                   ca_bundle=ca_bundle)
+            with self.assertRaisesRegex(access_remote.RemoteGitError, 'CA bundle'):
+                access_remote._worker_command(repo, credentials, str(podman), None, [],
+                                               ca_bundle=Path(temp) / 'missing-ca.crt')
+            with self.assertRaises(access_remote.RemoteGitError):
+                access_remote._run(repo, credentials, args=[], podman=str(podman), timeout=1000)
+
+    @unittest.skipUnless(os.name == "posix", "constrained worker requires Linux")
+    def test_worker_removal_failure_is_reported(self):
+        class FakeProcess:
+            stdin = type('Input', (), {'write': lambda self, data: None,
+                                       'close': lambda self: None})()
+
+            def poll(self):
+                return 0
+
+            def wait(self):
+                return 0
+
+        with tempfile.TemporaryDirectory() as temp:
+            repo = self.repo(temp)
+            credentials = access_remote._private_credential_dir(temp, self.username, self.token, self.target)
+            podman = Path(temp) / 'podman'
+            podman.write_text('#!/bin/sh\nexit 0\n')
+            podman.chmod(0o700)
+            ca_bundle = Path(temp) / 'ca-certificates.crt'
+            ca_bundle.write_text('test CA bundle')
+            failed_rm = type('Result', (), {'returncode': 1})()
+            with patch.object(access_remote.subprocess, 'Popen', return_value=FakeProcess()), \
+                    patch.object(access_remote.subprocess, 'run', return_value=failed_rm) as run:
+                with self.assertRaisesRegex(access_remote.RemoteGitError, 'could not be removed'):
+                    access_remote._run(repo, credentials, args=[], podman=str(podman),
+                                       ca_bundle=ca_bundle)
+            self.assertEqual(run.call_args.args[0][1:4], ['rm', '--ignore', '-f'])
+
+    @unittest.skipUnless(os.name == "posix", "constrained worker requires Linux")
+    def test_worker_setup_failure_closes_started_relay(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = self.repo(temp)
+            credentials = access_remote._private_credential_dir(temp, self.username, self.token, self.target)
+            podman = Path(temp) / 'podman'
+            podman.write_text('#!/bin/sh\nexit 0\n')
+            podman.chmod(0o700)
+            ca_bundle = Path(temp) / 'ca-certificates.crt'
+            ca_bundle.write_text('test CA bundle')
+            relay = type('Relay', (), {'socket_path': Path(temp) / 'relay.sock',
+                                       'start': lambda self: None,
+                                       'close': lambda self: setattr(self, 'closed', True)})()
+            relay.closed = False
+            temp_relay = type('TemporaryDirectory', (), {'name': temp,
+                                                         'cleanup': lambda self: setattr(self, 'cleaned', True)})()
+            temp_relay.cleaned = False
+            with patch.object(access_remote, '_worker_command', side_effect=[['podman'],
+                                                                            access_remote.RemoteGitError('setup failed')]), \
+                    patch.object(access_remote.tempfile, 'TemporaryDirectory', return_value=temp_relay), \
+                    patch.object(access_remote.access_relay, 'FilteredRelay', return_value=relay):
+                with self.assertRaisesRegex(access_remote.RemoteGitError, 'setup failed'):
+                    access_remote._run(repo, credentials, args=['fetch', self.target], podman=str(podman),
+                                       ca_bundle=ca_bundle)
+            self.assertTrue(relay.closed)
+            self.assertTrue(temp_relay.cleaned)
 
 
 if __name__ == '__main__':

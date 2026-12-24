@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 # Explicit network changes: prepare, activate, and reconcile actual container mounts.
+access_invalidate_active() {
+  (($# == 1)) || fail 'Usage: access_invalidate_active NAME'
+  local name=$1 status
+  python3 "$KIT_DIR/network/access_state.py" --root "$STATE_DIR/access" \
+    invalidate-active "$name" || { status=$?; fail "Could not revoke active access for $name; instance settings were not changed."; return "$status"; }
+}
+
+access_invalidate_profile_change() {
+  (($# == 3)) || fail 'Usage: access_invalidate_profile_change NAME OLD_PROFILE NEW_PROFILE'
+  local name=$1 old_profile=$2 new_profile=$3
+  [[ "$old_profile" == "$new_profile" ]] || access_invalidate_active "$name"
+}
+
 network_container_state() {
   local name=$1 preset=$2 status
   if podman container exists "crowsl-$name"; then

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Experimental Git access client for a future per-instance Unix socket.
+"""Experimental Git access client for a per-instance Unix socket.
 
-This client is not wired into an image, entrypoint, Pi tool, Containerfile, or
-CroWSL policy. Its response shape and user experience are experimental. It does
+Its response shape and user experience are experimental. It does
 not authenticate the socket peer; the server must enforce trusted caller and
 applied policy independently. The local repository path is never sent on wire.
 """
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -176,9 +176,12 @@ def _drain(stream, limit, chunks, overflow):
 def _git(repo, *args, timeout=DEFAULT_TIMEOUT):
     if os.name != "posix":
         raise AccessClientError("Git socket client requires Linux")
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise AccessClientError("Timeout must be a positive finite number")
+    cpu_seconds = max(1, math.ceil(timeout))
     limits = (f"import os,resource,sys; resource.setrlimit(resource.RLIMIT_FSIZE,"
               f"({MAX_PAYLOAD_BYTES},{MAX_PAYLOAD_BYTES})); "
-              f"resource.setrlimit(resource.RLIMIT_CPU,({timeout},{timeout})); "
+              f"resource.setrlimit(resource.RLIMIT_CPU,({cpu_seconds},{cpu_seconds})); "
               f"resource.setrlimit(resource.RLIMIT_AS,(1073741824,1073741824)); "
               f"os.execvpe(sys.argv[1],sys.argv[1:],os.environ)")
     command = [sys.executable, "-c", limits, "git", "-C", str(repo), "-c", "core.hooksPath=/dev/null",
@@ -351,7 +354,7 @@ def main(argv=None):
             sub.add_argument("--expected-old", help="expected remote object ID; never guessed")
     args = parser.parse_args(argv)
     try:
-        if args.timeout <= 0:
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
             raise AccessClientError("Timeout must be positive")
         if args.operation == "push":
             result = push(args.target, args.ref, repo=args.repo,

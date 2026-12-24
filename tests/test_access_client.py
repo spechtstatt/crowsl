@@ -140,6 +140,9 @@ class AccessClientGitTests(unittest.TestCase):
             self.fail(f"Git fixture setup failed ({result.returncode})")
         return result.stdout.strip()
 
+    def test_fractional_timeout_works_for_local_git(self):
+        self.assertEqual(client._git(self.source, 'rev-parse', 'HEAD', timeout=2.5), self.oid)
+
     def test_push_sends_exact_bundle_and_optional_expected_old_oid(self):
         captured = {}
 

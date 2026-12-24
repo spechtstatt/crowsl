@@ -3,7 +3,8 @@
 
 Configured policy stores intent without a network profile. Active policy is
 compiled only by :meth:`AccessState.apply_configured`, using a profile supplied
-by trusted CroWSL instance state. No service, CLI, or startup path is wired here.
+by trusted CroWSL instance state. The CLI applies grants explicitly; the service
+loads the active snapshot for each request.
 Configure and apply serialize with a private per-instance POSIX flock; mutating
 calls fail closed where flock is unavailable. Reads may observe either complete
 file version around an atomic replacement.
@@ -11,11 +12,13 @@ file version around an atomic replacement.
 
 from __future__ import annotations
 
+import argparse
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
 
 import access_policy
@@ -264,6 +267,37 @@ class AccessState:
             self._write("active", instance, active)
             return active
 
+    def invalidate_active(self, instance: str) -> dict:
+        """Revoke the current snapshot before a saved instance profile changes.
+
+        The offline sentinel cannot become valid again if the instance later
+        returns to its former online profile. Configured grants are left intact
+        and require a separate explicit apply to become active again.
+        """
+        instance = _valid_instance(instance)
+        disabled = {"version": 1, "instance": instance, "enabled": False,
+                    "network": "offline", "targets": {}, "operations": {}}
+        active_path = self.root / "active" / f"{instance}.json"
+        try:
+            root_info = self.root.lstat()
+        except FileNotFoundError:
+            return disabled
+        if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+            raise AccessStateError("access state root is not a safe directory")
+        try:
+            active_dir_info = active_path.parent.lstat()
+        except FileNotFoundError:
+            return disabled
+        if stat.S_ISLNK(active_dir_info.st_mode) or not stat.S_ISDIR(active_dir_info.st_mode):
+            raise AccessStateError("active access directory is not a safe directory")
+        try:
+            active_path.lstat()
+        except FileNotFoundError:
+            return disabled
+        with self._instance_lock(instance):
+            self._write("active", instance, disabled)
+        return disabled
+
     def load_active(self, instance: str, *, trusted_network_profile: str) -> dict:
         instance = _valid_instance(instance)
         active = self._read("active", instance)
@@ -274,3 +308,22 @@ class AccessState:
                                                 trusted_network_profile=trusted_network_profile)
         except access_policy.PolicyError as exc:
             raise AccessStateError(str(exc)) from exc
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, type=Path, help="access state root")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    invalidate = subparsers.add_parser("invalidate-active")
+    invalidate.add_argument("instance")
+    args = parser.parse_args(argv)
+    try:
+        AccessState(args.root).invalidate_active(args.instance)
+        return 0
+    except (AccessStateError, OSError) as exc:
+        print(f"crowsl access state: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

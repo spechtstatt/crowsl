@@ -8,6 +8,7 @@ read [current readiness](status.md) before relying on an installation or integra
 - [Windows provisioning](provisioning.md) — dedicated WSL setup and certificate repair.
 - [Agent lifecycle](lifecycle.md) — setup, authentication, start/stop/shell and WSL shutdown.
 - [Network access](network.md) — provider presets, custom domains and explicit policy application.
+- [External Git access](access.md) — experimental per-instance grants, credential storage and current limitations.
 - [Diagnostics](diagnostics.md) — health checks, request logs and bounded security observations.
 - [Images and browser access](images.md) — builds, forwarding, image status and pruning.
 - [Development inside an instance](../images/development/README.md) — persistent SDKs and restricted tooling.

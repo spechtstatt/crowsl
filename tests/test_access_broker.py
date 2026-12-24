@@ -13,6 +13,7 @@ import access_broker
 import access_policy
 import access_protocol
 import access_state
+import access_service
 
 
 class BrokerFixture(unittest.TestCase):
@@ -89,11 +90,26 @@ class BrokerFixture(unittest.TestCase):
             return value, remainder
 
     def test_endpoint_is_fixed_private_instance_socket(self):
-        self.assertEqual(self.socket_path, self.runtime / 'crowsl/access/dev/access.sock')
+        self.assertEqual(self.socket_path, self.runtime / 'crowsl-access/dev/access.sock')
         self.assertTrue(self.socket_path.is_socket())
         if os.name != 'nt':
             self.assertEqual(self.socket_path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(self.socket_path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.socket_path.parent.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_group_accessible_runtime_is_rejected(self):
+        runtime = Path(self.temp.name) / 'shared-runtime'
+        runtime.mkdir(mode=0o775)
+        if os.name != 'nt':
+            runtime.chmod(0o775)
+        broker = access_broker.AccessBroker(
+            runtime, 'dev', self.state, lambda _instance: 'restricted',
+            lambda *_args: ({}, b''))
+        if os.name == 'nt':
+            self.skipTest('runtime permissions require POSIX ownership checks')
+        with self.assertRaisesRegex(access_broker.BrokerError, 'must be private'):
+            broker.start()
+        self.assertFalse((runtime / 'crowsl-access').exists())
 
     def test_allowed_exact_request_reaches_injected_handler(self):
         response, payload = self.call(self.request())
@@ -218,6 +234,78 @@ class BrokerFixture(unittest.TestCase):
             other.start()
         self.assertTrue(existing.is_socket())
         self.assertEqual(len(self.calls), 0)
+
+
+class AccessServiceProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.instances = self.root / 'instances'
+        self.instances.mkdir()
+        self.state = access_state.AccessState(self.root / 'access')
+
+    def write_active(self, profile):
+        directory = self.state.root / 'active'
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name != 'nt':
+            self.state.root.chmod(0o700)
+            directory.chmod(0o700)
+        snapshot = access_policy.compile_policy({
+            'version': 1, 'instance': 'dev', 'enabled': True, 'network': profile,
+            'targets': {'origin': 'https://github.com/acme/widget.git'},
+            'operations': {'git.fetch': {'origin': ['refs/heads/main']}},
+        }, trusted_network_profile=profile)
+        path = directory / 'dev.json'
+        path.write_text(json.dumps(snapshot), encoding='utf-8')
+        if os.name != 'nt':
+            path.chmod(0o600)
+
+    def write_profile(self, profile):
+        (self.instances / 'dev.conf').write_text(
+            f'INSTANCE_NETWORK={profile}\n', encoding='utf-8')
+
+    def test_service_requires_applied_policy_for_live_saved_profile(self):
+        self.write_profile('restricted')
+        self.assertFalse(access_service.check_enabled(
+            self.state.root, self.instances, 'dev'))
+        self.write_active('restricted')
+        self.assertTrue(access_service.check_enabled(
+            self.state.root, self.instances, 'dev'))
+
+        # A profile change after service startup invalidates the old snapshot.
+        self.write_profile('offline')
+        self.assertFalse(access_service.check_enabled(
+            self.state.root, self.instances, 'dev'))
+
+        self.write_profile('openai')
+        self.assertFalse(access_service.check_enabled(
+            self.state.root, self.instances, 'dev'))
+
+    def test_duplicate_or_missing_saved_profile_fails_closed(self):
+        (self.instances / 'dev.conf').write_text(
+            "INSTANCE_NETWORK='restricted'\n", encoding='utf-8')
+        self.assertEqual(access_service.trusted_profile(self.instances, 'dev'), 'restricted')
+        with (self.instances / 'dev.conf').open('a', encoding='utf-8') as stream:
+            stream.write('INSTANCE_NETWORK=offline\n')
+        with self.assertRaises(ValueError):
+            access_service.trusted_profile(self.instances, 'dev')
+
+    @unittest.skipUnless(os.name == 'posix', 'worker identity requires POSIX ownership')
+    def test_worker_identity_requires_private_valid_record(self):
+        record = self.root / 'access-worker-image-id'
+        with self.assertRaisesRegex(ValueError, 'not set up'):
+            access_service.worker_image_id(self.state.root)
+        record.write_text('a' * 64 + '\n')
+        record.chmod(0o600)
+        self.assertEqual(access_service.worker_image_id(self.state.root), 'sha256:' + 'a' * 64)
+        record.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'not private'):
+            access_service.worker_image_id(self.state.root)
+        record.chmod(0o600)
+        record.write_text('invalid\n')
+        with self.assertRaisesRegex(ValueError, 'malformed'):
+            access_service.worker_image_id(self.state.root)
 
 
 if __name__ == '__main__':

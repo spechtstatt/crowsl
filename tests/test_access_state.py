@@ -53,6 +53,11 @@ class AccessStateTests(unittest.TestCase):
             self.assertEqual((self.root / 'configured').stat().st_mode & 0o777, 0o700)
             self.assertEqual((self.root / 'configured/dev.json').stat().st_mode & 0o777, 0o600)
 
+    def test_invalidate_missing_active_snapshot_does_not_create_state(self):
+        state = access_state.AccessState(Path(self.temp.name) / 'new-access')
+        state.invalidate_active('dev')
+        self.assertFalse(state.root.exists())
+
     def test_configure_does_not_change_existing_active_snapshot(self):
         self.state.configure('dev', configured())
         active = self.state.apply_configured('dev', trusted_network_profile='restricted')
@@ -87,6 +92,30 @@ class AccessStateTests(unittest.TestCase):
         self.assertEqual(self.state.load_active('dev', trusted_network_profile='offline'), active)
         with self.assertRaises(access_state.AccessStateError):
             self.state.load_active('dev', trusted_network_profile='restricted')
+
+    def test_profile_invalidation_cannot_resurrect_old_active_grants(self):
+        desired = configured()
+        self.state.configure('dev', desired)
+        self.state.apply_configured('dev', trusted_network_profile='restricted')
+        revoked = self.state.invalidate_active('dev')
+        self.assertEqual(revoked, {
+            'version': 1,
+            'instance': 'dev',
+            'enabled': False,
+            'network': 'offline',
+            'targets': {},
+            'operations': {},
+        })
+        self.assertEqual(self.state.load_configured('dev'), desired)
+        with self.assertRaises(access_state.AccessStateError):
+            self.state.load_active('dev', trusted_network_profile='restricted')
+        # Neither the current nor former online profile can match the old snapshot.
+        with self.assertRaises(access_state.AccessStateError):
+            self.state.load_active('dev', trusted_network_profile='openai')
+        with self.assertRaises(access_state.AccessStateError):
+            self.state.load_active('dev', trusted_network_profile='restricted')
+        reapplied = self.state.apply_configured('dev', trusted_network_profile='restricted')
+        self.assertEqual(reapplied['operations'], desired['operations'])
 
     def test_invalid_configuration_does_not_replace_valid_saved_state(self):
         self.state.configure('dev', configured())

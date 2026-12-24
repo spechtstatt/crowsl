@@ -13,6 +13,7 @@ import stat
 import sys
 import tempfile
 
+import access_policy
 import access_state
 import access_policy
 
@@ -66,6 +67,57 @@ def _target_url(value: str) -> str:
     except access_policy.PolicyError as exc:
         raise CliError(str(exc)) from exc
     return compiled["targets"]["target"]
+
+
+def _add_grant(root: Path, instance: str, target: str, url: str, branch: str,
+               *, fetch: bool, push: bool) -> dict:
+    """Merge an exact grant under the same per-instance lock used by configure."""
+    target = _name(target)
+    if not fetch and not push:
+        raise CliError("grant at least one operation with --fetch or --push")
+    url = _target_url(url)
+    ref = branch if branch.startswith("refs/heads/") else "refs/heads/" + branch
+    operations = {}
+    if fetch:
+        operations["git.fetch"] = {target: [ref]}
+    if push:
+        operations["git.push"] = {target: [ref]}
+    try:
+        addition = access_policy.compile_policy({
+            "version": 1, "instance": instance, "enabled": True,
+            "network": "restricted", "targets": {target: url},
+            "operations": operations,
+        }, trusted_network_profile="restricted")
+    except access_policy.PolicyError as exc:
+        raise CliError(str(exc)) from exc
+
+    state = access_state.AccessState(root)
+    with state._instance_lock(instance):
+        configured_path = root / "configured" / f"{instance}.json"
+        if configured_path.exists() or configured_path.is_symlink():
+            configured = state.load_configured(instance)
+        else:
+            configured = {"version": 1, "instance": instance, "enabled": False,
+                          "targets": {}, "operations": {}}
+        existing_url = configured["targets"].get(target)
+        if existing_url is not None and existing_url != addition["targets"][target]:
+            raise CliError(f"target {target} already uses a different URL; use crowsl access configure to replace all grants")
+
+        configured["enabled"] = True
+        configured["targets"][target] = addition["targets"][target]
+        for operation, targets in addition["operations"].items():
+            refs = configured["operations"].setdefault(operation, {}).setdefault(target, [])
+            for value in targets[target]:
+                if value not in refs:
+                    refs.append(value)
+        try:
+            compiled = access_policy.compile_policy({**configured, "network": "restricted"},
+                                                    trusted_network_profile="restricted")
+        except access_policy.PolicyError as exc:
+            raise CliError(str(exc)) from exc
+        saved = {key: compiled[key] for key in access_state.CONFIGURED_KEYS}
+        state._write("configured", instance, saved)
+    return saved
 
 
 def read_credential(root: str | os.PathLike, target: str, expected_url: str) -> tuple[str, str]:
@@ -138,6 +190,25 @@ def _print_snapshot(label: str, value: dict | None) -> None:
     print(f"{label}: {'not configured' if value is None else json.dumps(value, indent=2, sort_keys=True)}")
 
 
+def _show_active_snapshot(state: access_state.AccessState, instance: str,
+                          current_profile: str) -> tuple[str, dict]:
+    """Display an offline invalidation sentinel without authorizing it."""
+    snapshot = state._read("active", instance)
+    if snapshot.get("instance") != instance:
+        raise CliError("active policy instance does not match its path")
+    saved_profile = snapshot.get("network")
+    if saved_profile == "offline" and current_profile != "offline":
+        try:
+            validated = access_policy.compile_policy(snapshot,
+                                                     trusted_network_profile="offline")
+        except access_policy.PolicyError as exc:
+            raise CliError(str(exc)) from exc
+        return (f"Saved active policy (not active for current profile {current_profile})",
+                validated)
+    return "Active policy", state.load_active(instance,
+                                              trusted_network_profile=current_profile)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path, help="private access state directory")
@@ -147,6 +218,13 @@ def main(argv: list[str] | None = None) -> int:
     configure = sub.add_parser("configure", help="save policy intent without applying it")
     configure.add_argument("instance")
     configure.add_argument("--file", required=True, type=Path)
+    grant = sub.add_parser("grant", help="add an exact branch grant without replacing saved grants")
+    grant.add_argument("instance")
+    grant.add_argument("--target", required=True)
+    grant.add_argument("--url", required=True, help="exact HTTPS repository URL")
+    grant.add_argument("--branch", required=True)
+    grant.add_argument("--fetch", action="store_true")
+    grant.add_argument("--push", action="store_true")
     apply = sub.add_parser("apply", help="apply saved policy for a trusted network profile")
     apply.add_argument("instance")
     credential = sub.add_parser("credential", help="manage private target credentials")
@@ -167,11 +245,16 @@ def main(argv: list[str] | None = None) -> int:
                 raise CliError("cannot read policy JSON file") from exc
             result = access_state.AccessState(args.root).configure(args.instance, document)
             print(f"Configured access policy for {result['instance']}; active policy was not changed.")
+        elif args.command == "grant":
+            result = _add_grant(args.root, args.instance, args.target, args.url, args.branch,
+                                fetch=args.fetch, push=args.push)
+            print(f"Added grant to configured access policy for {result['instance']}; active policy was not changed.")
         elif args.command == "show":
             if not NAME.fullmatch(args.instance):
                 raise CliError("invalid instance name")
             state = access_state.AccessState(args.root)
             configured = active = None
+            active_label = "Active policy"
             config_path = args.root / "configured" / f"{args.instance}.json"
             if config_path.exists() or config_path.is_symlink():
                 configured = state.load_configured(args.instance)
@@ -180,9 +263,9 @@ def main(argv: list[str] | None = None) -> int:
                 profile = os.environ.get("CROWSL_TRUSTED_NETWORK_PROFILE", "")
                 if not NAME.fullmatch(profile):
                     raise CliError("trusted instance network profile is missing")
-                active = state.load_active(args.instance, trusted_network_profile=profile)
+                active_label, active = _show_active_snapshot(state, args.instance, profile)
             _print_snapshot("Configured policy", configured)
-            _print_snapshot("Active policy", active)
+            _print_snapshot(active_label, active)
         elif args.command == "apply":
             profile = os.environ.get("CROWSL_TRUSTED_NETWORK_PROFILE", "")
             if not NAME.fullmatch(profile) or profile == "unrestricted":

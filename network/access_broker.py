@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Experimental per-instance Unix-socket access broker core.
 
-This module is not installed or connected to CroWSL lifecycle. The caller must
-provide trusted instance state and a narrowly implemented operation handler.
+The service provides trusted instance state and a narrowly implemented operation handler.
 It accepts one bounded protocol frame per connection, stores any payload in an
 anonymous temporary file, and authorizes before calling the handler. It does
 not implement Git, credential access, network transport, or host commands.
@@ -78,7 +77,7 @@ class AccessBroker:
         self.network_profile_for_instance = network_profile_for_instance
         self.operation_handler = operation_handler
         self.client_timeout = float(client_timeout)
-        self.socket_path = self.runtime_dir / "crowsl" / "access" / instance / "access.sock"
+        self.socket_path = self.runtime_dir / "crowsl-access" / instance / "access.sock"
         if len(os.fsencode(self.socket_path)) >= 104:
             raise BrokerError("per-instance socket path is too long")
         self._listener: socket.socket | None = None
@@ -111,7 +110,6 @@ class AccessBroker:
             raise BrokerError("Unix domain sockets are unavailable")
         self._private_directory(self.runtime_dir, create=False)
         path = self.socket_path
-        self._private_directory(path.parent.parent.parent, create=True)
         self._private_directory(path.parent.parent, create=True)
         self._private_directory(path.parent, create=True)
         if path.exists() or path.is_symlink():

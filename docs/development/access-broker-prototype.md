@@ -1,81 +1,37 @@
-# Access broker prototype
+# Access broker development evidence
 
-This issue branch contains experimental Git capability primitives, not a usable
-`crowsl access` feature. The design is intentionally instance-scoped and keeps
-credentials on the WSL side. The current modules validate exact target, operation
-and branch grants; persist configured and explicitly applied policy separately;
-frame bounded bundle requests; and preserve dirty agent worktrees by importing
-fetches into `refs/crowsl/incoming/...`.
+The issue branch implements an experimental opt-in Git access broker. The broker
+validates applied per-instance grants and the current network profile, then uses a
+private temporary repository and a dedicated rootless Podman worker. The worker
+has `Network=none`; a per-operation host relay resolves and connects only to a
+public address for the configured HTTPS host. Credentials are stored in private
+WSL files and mounted only into the worker for the operation.
 
-## Current gaps
+## Disposable WSL checks
 
-There is no `crowsl access` command, credential setup or store, running host
-service, trusted instance-profile adapter, Quadlet socket mount, runtime lifecycle
-integration, Pi command registration, or configured Git/GitHub/Gitea operation
-handler. The service and client modules are test primitives and are not connected
-to an instance. A user cannot enable this capability from CroWSL yet.
+On 2026-12-23, `tests/experiments/podman_access_transport.py` demonstrated a public
+GitHub read through a fixture relay, with direct container egress and an unapproved
+host denied. A Bubblewrap alternative could not bring up loopback in the rootless
+lab and was not retained.
 
-The remote Git worker shares the WSL host network namespace. Its exact configured
-HTTPS URL, Git protocol restrictions and disabled redirects constrain ordinary
-Git behavior, but they do not enforce CroWSL's public-address filter. DNS is not
-pinned, private resolved addresses are not rejected, and an untrusted Git process
-could reach beyond the selected target if exploited. The broker repository has no
-total disk quota. A 2 MiB bundle cap excludes many normal repositories. These are
-implementation blockers for a supported service, even though the feature is
-opt-in.
+On 2026-12-24, in `crowsl-git-poc-296fd415`, the dedicated worker image was built
+using the managed CA and the broker fetched the public `octocat/Hello-World` master
+branch. A real CroWSL Pi instance, using its own socket, first fetched with a copied
+client and then with the client included in a rebuilt Pi image. An ungranted
+branch was denied, disabling access denied the previously granted branch, and an
+offline recreation had no access endpoint. No Pi provider login was performed.
 
-## Evidence, 2026-12-23
+The full candidate suite ran 560 tests with 33 skips (including PowerShell-dependent
+checks and a Node.js-dependent check). The
+optional `tests/experiments/access_integrated_github_lab.py` targets the private
+test repository and requires a separately supplied token.
 
-- `tests/test_access_*.py`: 76 tests passed in the disposable Ubuntu WSL2 lab.
-- `bash tests/run.sh`: 498 tests passed, 33 PowerShell-dependent checks skipped.
-  The suite ran in `/home/wsl/access-suite`, assembled from the issue-branch
-  source plus the experimental access modules and manifest.
-- The Pi fixture experiment on `crowsl-git-poc-296fd415` exchanged bundles through
-  a temporary host socket and pushed/fetched a temporary branch in the private
-  test repository; it removed the branch afterward. That experiment used a
-  separate fixture handler, not `network/access_remote.py` or a shipped service.
-- Standard package generation completed. It validates the runtime manifest and
-  archive; it does not make the feature usable.
+## Remaining validation and limits
 
-These results validate protocol, policy, state, bundle, broker and client
-primitives. They do not establish an integrated feature or private-network safety.
-
-## Additional prototype work
-
-A candidate filtered remote transport was evaluated on the disposable WSL lab.
-Bubblewrap's rootless network namespace rejected the attempt to enable loopback
-with `EPERM`, so the proposed local HTTP proxy adapter could not start. The
-candidate was not retained in the runtime module; `access_remote.py` still uses
-host networking and must not be wired to an instance. A transport compatible with
-rootless WSL and its direct-network isolation remains necessary.
-
-Experimental configuration and credential helpers and an operation handler are
-present as unconnected modules. Credentials are bound to an exact repository URL;
-policy activation requires the trusted instance network profile. These modules
-are not exposed through `crowsl` and do not start a service. The handler uses a
-fresh private bare repository per operation, but has no total storage quota.
-
-## Rootless Podman transport experiment
-
-On 2026-12-23, `tests/experiments/podman_access_transport.py` ran in the
-`crowsl-git-poc-296fd415` Ubuntu WSL lab with the existing Pi image. A rootless
-`podman run --network none --userns keep-id` container connected to its local
-proxy; direct TCP to 1.1.1.1:443 failed with errno 101. The host relay rejected
-an example.com request and forwarded a github.com:443 request to a resolved
-public address. `git ls-remote https://github.com/git/git.git HEAD` completed
-through the relay with TLS inside the container. This was an unauthenticated
-read; private GitHub credentials, push, Gitea, denial races, resource limits,
-container cleanup on failure and the shipped worker were not exercised.
-
-This supports a Podman-based worker as a direction; it does not change the
-existing host-networked worker or validate the complete broker boundary. The
-experiment uses an existing Pi image and a research relay. Production would need
-a trusted pinned worker image, bounded relay and storage, scoped credentials,
-trusted instance policy integration and lifecycle handling.
-
-A standalone experimental relay now enforces a canonical host and port, filters
-DNS results to public addresses and connects to the selected numeric address.
-It bounds concurrent clients, headers, DNS/connect time, connection lifetime and
-bytes, and removes only its own socket. The relay is not yet connected to the
-Podman experiment or the remote worker; fixture tests do not establish end-to-end
-broker safety.
+Authenticated fetch and push through the new broker have not been verified. Gitea,
+upgrades, and a real corporate CA remain untested.
+The 2 MiB bundle limit excludes many normal histories. The temporary broker
+repository has no per-request total disk quota; a worker can read the credentials
+mounted for its operation, and its hostname-scoped relay cannot inspect encrypted
+repository paths. Provider credentials should therefore be scoped to the intended
+repository and permissions. These observations are not a security certification.

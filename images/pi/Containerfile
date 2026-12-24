@@ -23,10 +23,11 @@ COPY development/README.md /usr/local/share/crowsl/development.md
 COPY development/java-trust.py /usr/local/bin/crowsl-java-trust
 COPY pi/proxy-entrypoint.sh /usr/local/bin/crowsl-proxy-entrypoint
 COPY pi/crowsl-shared-instructions.mjs /usr/local/lib/crowsl/crowsl-shared-instructions.mjs
+COPY pi/crowsl-access-client.py /usr/local/bin/crowsl-access
 # Shared configuration is optional and lower precedence than instance/user settings.
 RUN git config --system --add include.path /run/crowsl-shared/.gitconfig
 RUN groupmod --non-unique --gid "$USER_GID" node && usermod --non-unique --uid "$USER_UID" --gid "$USER_GID" node \
-    && chmod 755 /usr/local/bin/crowsl-proxy-entrypoint /usr/local/bin/crowsl-java-trust && mkdir -p /workspace /home/node/.pi /home/node/.config /opt/crowsl-dev /pi \
+    && chmod 755 /usr/local/bin/crowsl-proxy-entrypoint /usr/local/bin/crowsl-java-trust /usr/local/bin/crowsl-access && mkdir -p /workspace /home/node/.pi /home/node/.config /opt/crowsl-dev /pi \
     && ln -s .pi/gitconfig /home/node/.gitconfig && ln -s ../.pi/git /home/node/.config/git \
     && chown -R node:node /workspace /home/node /opt/crowsl-dev /pi && chmod 700 /pi
 ENV HOME=/home/node CURL_CA_BUNDLE=/run/crowsl-ca/ca-certificates.crt SSL_CERT_FILE=/run/crowsl-ca/ca-certificates.crt NODE_EXTRA_CA_CERTS=/run/crowsl-ca/ca-certificates.crt NODE_USE_ENV_PROXY=1
