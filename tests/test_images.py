@@ -73,7 +73,7 @@ if prepare_image pi; then echo unexpected-continuation; else exit $?; fi
             self.assertNotIn('@latest', text)
             self.assertIn('io.crowsl.managed="true"', text)
         pi_recipe = (ROOT / 'images/pi/Containerfile').read_text()
-        self.assertIn('RUN --mount=type=secret,id=host_ca,required=true', pi_recipe)
+        self.assertIn('RUN --mount=type=secret,id=host_ca,required=true,mode=0444', pi_recipe)
         self.assertIn("s|http://deb.debian.org|https://deb.debian.org|g", pi_recipe)
         self.assertIn("s|http://security.debian.org|https://security.debian.org|g", pi_recipe)
         self.assertEqual(pi_recipe.count('Acquire::https::CAInfo=/run/secrets/host_ca'), 2)
