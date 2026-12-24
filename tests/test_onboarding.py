@@ -354,6 +354,7 @@ image_build() { echo "build:$1" >> "$CALLS"; touch "$HOME/built"; }
 resolve_workspace() { echo /workspace; }
 profile_info() { :; }
 policy() { :; }
+access_invalidate_active() { :; }
 save_instance() { echo saved >> "$CALLS"; }
 write_quadlet() { QUADLET_CHANGED=no; }
 configure_instance create dev --image paperclip --workspace . --profile offline

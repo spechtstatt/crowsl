@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'network'))
 import container_state
+import access_state
 
 
 def container(socket_directory, online=True, running=True):
@@ -141,6 +142,34 @@ network_reload dev
         self.assertIn('1 domain added, 0 removed', result.stdout)
         self.assertIn('0 domains added, 0 removed', result.stdout)
         self.assertEqual(calls, [])
+
+    @unittest.skipIf(access_state.fcntl is None, 'POSIX flock is unavailable')
+    def test_profile_change_helper_invalidates_active_without_removing_configured_grants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            state = access_state.AccessState(home / 'config/crowsl/access')
+            configured = {
+                'version': 1, 'instance': 'dev', 'enabled': True,
+                'targets': {'origin': 'https://github.com/acme/widget.git'},
+                'operations': {'git.fetch': {'origin': ['refs/heads/main']}},
+            }
+            state.configure('dev', configured)
+            active = state.apply_configured('dev', trusted_network_profile='restricted')
+            env = dict(os.environ, KIT_DIR=str(ROOT), STATE_DIR=str(home / 'config/crowsl'))
+            script = r'''
+set -Eeuo pipefail
+source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/network_changes.sh"
+access_invalidate_profile_change dev restricted restricted
+access_invalidate_profile_change dev restricted offline
+'''
+            result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            revoked = state.load_active('dev', trusted_network_profile='offline')
+            self.assertFalse(revoked['enabled'])
+            self.assertEqual(revoked['operations'], {})
+            self.assertEqual(state.load_configured('dev'), configured)
+            self.assertNotEqual(revoked, active)
 
     def test_actual_container_comparison_catches_mount_mode_and_environment_changes(self):
         desired = '/run/user/1000/crowsl/proxy/dev'

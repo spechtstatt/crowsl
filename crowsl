@@ -37,7 +37,7 @@ DEFAULT_INSTANCE=pi
 NETWORK_PROFILE_DEFAULT=offline
 [[ ! -r "$KIT_DIR/config/crowsl.conf" ]] || source "$KIT_DIR/config/crowsl.conf"
 [[ ! -r "$STATE_DIR/crowsl.conf" ]] || source "$STATE_DIR/crowsl.conf"
-for module in common workspace proxy network_changes network_cli instances images diagnostics doctor_cli certificates onboarding shared_identity crow templates ui agent_setup startup upgrade cli; do
+for module in common workspace proxy network_changes network_cli instances images diagnostics doctor_cli certificates onboarding shared_identity crow templates ui agent_setup startup upgrade access_service access_image access_cli cli; do
   source "$KIT_DIR/lib/$module.sh"
 done
 main "$@"

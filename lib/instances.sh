@@ -88,6 +88,9 @@ write_quadlet() {
     # WSL's system network-online target may never be activated.
     if [[ "$agegr" == yes ]]; then printf '[Quadlet]\nDefaultDependencies=false\n\n'; fi
     printf '[Unit]\nDescription=CroWSL - %s\n' "$name"
+    if access_service_enabled "$name"; then
+      printf 'Wants=%s\nAfter=%s\n' "$(access_service_name "$name")" "$(access_service_name "$name")"
+    fi
     if [[ -n "${INSTANCE_UI_PORT:-}" ]]; then printf 'Wants=crowsl-ui-%s.service\n' "$name"; fi
     printf '\n'
     printf '[Container]\n'
@@ -119,6 +122,11 @@ write_quadlet() {
     printf 'Environment=SSL_CERT_FILE=/run/crowsl-ca/ca-certificates.crt\n'
     printf 'Environment=CURL_CA_BUNDLE=/run/crowsl-ca/ca-certificates.crt\n'
     printf 'Environment=NODE_EXTRA_CA_CERTS=/run/crowsl-ca/ca-certificates.crt\n' 
+    if access_service_enabled "$name"; then
+      local access_dir
+      access_dir=$(access_service_socket_dir "$name")
+      printf 'Volume=%s:/run/crowsl-access:ro\n' "$access_dir"
+    fi
     case "$INSTANCE_NETWORK" in
       offline)
         printf 'Network=none\n'
@@ -248,6 +256,7 @@ service_action() {
     ensure_podman_mount check "$INSTANCE_WORKSPACE" || return
     workspace_check_writable "$INSTANCE_WORKSPACE" || return
     if [[ "$INSTANCE_NETWORK" != offline ]]; then proxy_require "$name" || return; fi
+    if access_service_enabled "$name"; then access_service_unit "$name" || return; fi
     write_quadlet "$name" || return
     systemctl --user daemon-reload || return
   fi
@@ -258,8 +267,17 @@ service_action() {
     restart)
       systemctl --user stop "$(service_name "$name")" || return
       podman rm --ignore -f "crowsl-$name" >/dev/null || return
+      if access_service_enabled "$name"; then
+        systemctl --user start "$(access_service_name "$name")" || return
+        access_service_wait "$name" || return
+      fi
       systemctl --user start "$(service_name "$name")" || return ;;
-    *) systemctl --user "$action" "$(service_name "$name")" || return ;;
+    *)
+      if [[ "$action" == start ]] && access_service_enabled "$name"; then
+        systemctl --user start "$(access_service_name "$name")" || return
+        access_service_wait "$name" || return
+      fi
+      systemctl --user "$action" "$(service_name "$name")" || return ;;
   esac
   if [[ "$action" == stop ]]; then
     log "Instance $name is stopped."
@@ -416,6 +434,13 @@ configure_instance() {
     selected="sha256:$selected"
   fi
   policy prepare --instance "$name" --image "$variant" --preset "$network" "${args[@]}" >/dev/null || return
+  if [[ "$mode" == create ]]; then
+    # A deleted name may still have state from an older install; a new instance
+    # never inherits an applied grant, even when its network profile matches.
+    access_invalidate_active "$name" || return
+  else
+    access_invalidate_profile_change "$name" "$current_network" "$network" || return
+  fi
   INSTANCE_NAME=$name
   INSTANCE_UI_PORT=$ui_port
   INSTANCE_VARIANT=$variant
@@ -463,8 +488,11 @@ delete_instance() {
   rm -f -- "$QUADLET_DIR/crowsl-$name.container" \
     "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/crowsl-ui-$name.service" \
     "$STATE_DIR/network/active/$name.json" "$STATE_DIR/network/instances/$name.domains" \
+    "$STATE_DIR/access/configured/$name.json" "$STATE_DIR/access/active/$name.json" \
     "$STATE_DIR/backups/unversioned/$name.conf" "$runtime/policies/$name.json" \
     "$STATE_DIR/upgrades/instances/$name.json" "$STATE_DIR/upgrades/running/$name" || return
+  # Credentials are target-scoped and may serve other instances; preserve them.
+  access_service_remove "$name" || return
   local backup
   for backup in "$STATE_DIR"/upgrades/backups/*/"$name.conf"; do
     rm -f -- "$backup" || return
