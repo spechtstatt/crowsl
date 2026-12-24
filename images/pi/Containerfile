@@ -6,7 +6,7 @@ ARG USER_GID=1000
 LABEL io.crowsl.managed="true" io.crowsl.variant="pi" io.crowsl.workspace-alias="2" org.opencontainers.image.version="1.5.2"
 # Use the provisioned Linux trust bundle for Debian downloads. Rewrite both
 # Debian archive endpoints before APT runs; keep repository signature checks on.
-RUN --mount=type=secret,id=host_ca,required=true \
+RUN --mount=type=secret,id=host_ca,required=true,mode=0444 \
     sed -i -e 's|http://deb.debian.org|https://deb.debian.org|g' \
            -e 's|http://security.debian.org|https://security.debian.org|g' \
            /etc/apt/sources.list.d/debian.sources \
