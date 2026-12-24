@@ -252,7 +252,7 @@ service_action() {
     systemctl --user daemon-reload || return
   fi
   if [[ "$action" != stop ]]; then
-    notice "Starting instance $name ..."
+    notice "Starting instance $name. This may take some time..."
   fi
   case "$action" in
     restart)

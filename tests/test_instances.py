@@ -583,7 +583,7 @@ service_action start dev
                        f'INSTANCE_UI_PORT={port}\nINSTANCE_NETWORK=offline\n'
                        'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\n'})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stderr.count('Starting instance dev ...'), 1)
+                self.assertEqual(result.stderr.count('Starting instance dev. This may take some time...'), 1)
                 self.assertIn('Instance dev is already running.', result.stdout)
                 self.assertEqual(result.stderr.count(f'Waiting for {label}.'), 2)
                 self.assertEqual(result.stdout.count(f'{label} is ready.'), 2)
