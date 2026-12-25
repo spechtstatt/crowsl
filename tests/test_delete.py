@@ -36,6 +36,9 @@ class DeleteTests(unittest.TestCase):
 if [ "$FAILURE" = stop ] && [ "$2" = stop ]; then exit 1; fi''',
                 'podman': '''echo "podman $*" >> "$HOME/calls"
 if [ "$1" = info ]; then echo true; fi
+if [ "$FAILURE" = missing-volume ] && [ "$1" = volume ] && [ "$2" = rm ]; then exit 1; fi
+if [ "$FAILURE" = missing-volume ] && [ "$1" = volume ] && [ "$2" = ls ]; then exit 0; fi
+if [ "$FAILURE" = 'volume rm -- crowsl-dev-paperclip' ] && [ "$1" = volume ] && [ "$2" = ls ]; then echo crowsl-dev-paperclip; fi
 if [ -n "$FAILURE" ] && [ "$*" = "$FAILURE" ]; then exit 1; fi''',
             }
             for name, script in scripts.items():
@@ -62,22 +65,31 @@ if [ -n "$FAILURE" ] && [ "$*" = "$FAILURE" ]; then exit 1; fi''',
         self.assertFalse(any(remaining))
         self.assertIn('Deleted instance dev and its saved data', result.stdout)
         expected = ['podman rm --ignore -f crowsl-dev'] + [
-            f'podman volume rm --ignore -- crowsl-dev-{suffix}'
+            f'podman volume rm -- crowsl-dev-{suffix}'
             for suffix in ('pi', 'paperclip', 'dev')]
         mutations = [line for line in calls.splitlines() if line.startswith(('podman rm', 'podman volume'))]
         self.assertEqual(mutations, expected)
 
     def test_failures_keep_definition_for_retry_and_never_report_success(self):
         for failure in ('stop', 'rm --ignore -f crowsl-dev',
-                        'volume rm --ignore -- crowsl-dev-paperclip'):
+                        'volume rm -- crowsl-dev-paperclip'):
             with self.subTest(failure=failure):
                 result, calls, remaining = self.run_delete(failure=failure)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue(all(remaining))
                 self.assertNotIn('Deleted instance', result.stdout)
-                self.assertNotIn('volume rm --ignore -- crowsl-dev-dev', calls)
+                if failure.startswith('volume '):
+                    self.assertIn('Could not remove Podman volume crowsl-dev-paperclip.', result.stderr)
+                self.assertNotIn('volume rm -- crowsl-dev-dev', calls)
                 if failure.startswith('rm '):
                     self.assertNotIn('podman volume', calls)
+
+    def test_missing_volume_is_accepted_after_inventory_check(self):
+        result, calls, remaining = self.run_delete(failure='missing-volume')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(remaining))
+        self.assertIn("podman volume ls --format {{.Name}}", calls)
+        self.assertNotIn('no such volume', result.stderr.lower())
 
     def test_requires_explicit_confirmation(self):
         result, calls, remaining = self.run_delete(confirmed=False)

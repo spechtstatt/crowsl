@@ -9,6 +9,22 @@ notice() { printf '%s\n' "$*" >&2; }
 
 warn() { notice "Warning: $*"; }
 
+# Podman volume rm has no --ignore flag. Distinguish an already-removed owned
+# volume from a real cleanup failure while preserving fail-closed behavior.
+podman_remove_volume() {
+  local name=$1 volumes
+  podman volume rm -- "$name" >/dev/null 2>&1 && return 0
+  volumes=$(podman volume ls --format '{{.Name}}') || {
+    warn "Could not inspect Podman volumes while removing $name."
+    return 1
+  }
+  if grep -Fxq -- "$name" <<< "$volumes"; then
+    warn "Could not remove Podman volume $name."
+    return 1
+  fi
+  return 0
+}
+
 usage() {
   printf 'CroWSL %s\n\n' "$(kit_version)"
   cat <<'HELP'

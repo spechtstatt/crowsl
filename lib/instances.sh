@@ -545,7 +545,7 @@ delete_instance() {
   # Exact owned names only, including volumes from previously selected variants.
   # Never force volume deletion: another container may still be using one.
   for volume in "crowsl-$name-pi" "crowsl-$name-paperclip" "crowsl-$name-dev"; do
-    podman volume rm --ignore -- "$volume" || return
+    podman_remove_volume "$volume" || return
   done
   # Keep the instance definition until volume deletion succeeds so failures can be retried.
   rm -f -- "$QUADLET_DIR/crowsl-$name.container" \
