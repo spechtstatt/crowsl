@@ -63,7 +63,10 @@ def run_git(*args, cwd: Path) -> str:
 
 
 def github_request(token: str, method: str, branch: str):
-    url = f"https://api.github.com/repos/{API_REPO}/git/ref/heads/{branch}"
+    # GitHub uses the singular ``ref`` collection for reads but the plural
+    # ``refs`` collection for deleting a named ref.
+    collection = "ref" if method == "GET" else "refs"
+    url = f"https://api.github.com/repos/{API_REPO}/git/{collection}/heads/{branch}"
     request = urllib.request.Request(
         url,
         method=method,
