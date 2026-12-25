@@ -38,8 +38,10 @@ crowsl access configure dev \
 
 Add `--push` only when that target and branch should also be pushable. The branch is stored
 as an exact `refs/heads/...` ref. Wildcards and tag refs are not supported. Each operation
-is granted separately. The repository URL must be an HTTPS URL with a DNS hostname and a
-repository path; credentials and URL query strings are not accepted in the URL.
+is granted separately. The repository URL must be an HTTPS URL with a DNS hostname, the
+default HTTPS port (443), and a repository path; credentials and URL query strings are not
+accepted in the URL. The worker does not follow HTTP redirects, so use the canonical URL.
+Gitea instances on other ports or requiring redirects are not supported by this implementation.
 
 `configure` saves intent without changing active policy. If a configured policy already
 exists, CroWSL asks before replacing all its saved grants. In scripts, pass `--yes` to
@@ -94,8 +96,8 @@ shell command history or shared workspace.
 Credentials are shared by target name across instances. Deleting an instance removes its
 access grants but keeps shared credentials; remove a credential explicitly when no longer needed.
 
-Set a credential for the exact target URL used in the policy. CroWSL prompts for the token
-without echoing it:
+Set a credential for the exact target URL used in the policy. The current broker requires a
+credential record even for a public repository. CroWSL prompts for the token without echoing it:
 
 ```bash
 crowsl access credential set origin \
