@@ -22,6 +22,8 @@ source lib/workspace.sh
 source lib/instances.sh
 source lib/onboarding.sh
 source lib/upgrade.sh
+podman() { echo "unexpected podman $*" >&2; return 1; }
+show_preview_endpoint() { :; }
 policy() { :; }
 load_instance() { INSTANCE_VARIANT=${TEST_VARIANT:-pi}; INSTANCE_UI_PORT=${TEST_UI_PORT:-}; }
 service_action() { printf '%s\n' "$*" >> "$CALLS"; return "${START_EXIT:-0}"; }
