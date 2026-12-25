@@ -31,7 +31,10 @@ source "$KIT_DIR/lib/images.sh"
             for flags, approved in (({}, False), ({'NON_INTERACTIVE': 'yes'}, False),
                                     ({'ASSUME_YES': 'yes', 'NON_INTERACTIVE': 'yes'}, True)):
                 with self.subTest(variant=variant, flags=flags):
-                    result = self.shell(f'''podman() {{ [[ -f "$STATE_DIR/built" ]]; }}
+                    result = self.shell(f'''podman() {{
+  if [[ "$*" == *'image inspect'* ]]; then echo socket-v1; return 0; fi
+  [[ -f "$STATE_DIR/built" ]]
+}}
 image_build() {{ echo "BUILD $1"; touch "$STATE_DIR/built"; }}
 prepare_image {variant}
 prepare_image {variant}
@@ -45,7 +48,10 @@ prepare_image {variant}
         for image, exists in (('pi', True), ('localhost/custom:test', False),
                               ('localhost/crowsl-paperclip:old', False), ('registry.example/custom:v1', False)):
             with self.subTest(image=image, exists=exists):
-                result = self.shell(f'''podman() {{ return {0 if exists else 1}; }}
+                result = self.shell(f'''podman() {{
+  if [[ "$*" == *'image inspect'* ]]; then echo socket-v1; return 0; fi
+  return {0 if exists else 1}
+}}
 image_build() {{ echo unexpected-build; }}
 prepare_image {image}
 ''', {'ASSUME_YES': 'yes'})

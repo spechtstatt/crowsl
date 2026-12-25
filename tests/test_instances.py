@@ -31,6 +31,7 @@ mkdir -p "$INSTANCE_DIR" "$QUADLET_DIR" "$WORKSPACE_ROOT" "$HOME/ca"
 printf trust > "$HOME/ca/ca-certificates.crt"
 for module in common workspace proxy network_changes instances images certificates ui startup; do source "$KIT_DIR/lib/$module.sh"; done
 image_supports_preview() {{ return 0; }}
+podman() {{ echo unexpected-podman >&2; return 1; }}
 ca_directory() {{ echo "$HOME/ca"; }}
 resolve_workspace() {{ echo "$WORKSPACE_ROOT"; }}
 systemctl() {{
@@ -790,7 +791,8 @@ service_action start dev
                 self.assertIn('Instance dev is already running.', result.stdout)
                 self.assertEqual(result.stderr.count(f'Waiting for {label}.'), 2)
                 self.assertEqual(result.stdout.count(f'{label} is ready.'), 2)
-                self.assertEqual(' URL: ' in result.stdout, bool(port))
+                self.assertEqual(any(f'{label} URL: ' in result.stdout for label in ('Pi WebUI', 'Paperclip')),
+                                 bool(port))
                 self.assertEqual(result.stdout.count('Preview URL: http://127.0.0.1:4174'), 2)
                 self.assertNotIn('doctor', result.stdout)
 
