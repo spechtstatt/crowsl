@@ -45,7 +45,7 @@ class RemoteGitError(ValueError):
     """The configured Git remote operation could not be completed safely."""
 
 
-_HELPER = '''#!/usr/bin/python3
+_HELPER = '''#!/usr/local/bin/python3
 import json
 import sys
 

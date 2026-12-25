@@ -76,6 +76,14 @@ class AccessRemoteTests(unittest.TestCase):
             self.assertNotIn(self.username, ' '.join(command))
             self.assertNotIn('secret-token-fixture', access_remote._HELPER)
 
+    def test_credential_helper_matches_worker_python_contract(self):
+        containerfile = (Path(__file__).resolve().parents[1] /
+                         'images' / 'access-worker' / 'Containerfile').read_text()
+        self.assertIn('FROM docker.io/library/python:3.13-slim@', containerfile)
+        self.assertIn('ENTRYPOINT ["python3", "/worker.py"]', containerfile)
+        self.assertEqual(access_remote._HELPER.splitlines()[0], '#!/usr/local/bin/python3')
+        self.assertNotIn(self.token, access_remote._HELPER)
+
     def test_fetch_uses_exact_ref_staging_and_compare_and_swap(self):
         calls = []
 
