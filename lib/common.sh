@@ -9,6 +9,22 @@ notice() { printf '%s\n' "$*" >&2; }
 
 warn() { notice "Warning: $*"; }
 
+# Podman volume rm has no --ignore flag. Distinguish an already-removed owned
+# volume from a real cleanup failure while preserving fail-closed behavior.
+podman_remove_volume() {
+  local name=$1 volumes
+  podman volume rm -- "$name" >/dev/null 2>&1 && return 0
+  volumes=$(podman volume ls --format '{{.Name}}') || {
+    warn "Could not inspect Podman volumes while removing $name."
+    return 1
+  }
+  if grep -Fxq -- "$name" <<< "$volumes"; then
+    warn "Could not remove Podman volume $name."
+    return 1
+  fi
+  return 0
+}
+
 usage() {
   printf 'CroWSL %s\n\n' "$(kit_version)"
   cat <<'HELP'
@@ -58,6 +74,19 @@ Network configuration:
 Advanced network profiles:
   network profiles show [--profile PROFILE]
                              Inspect network profiles and their rule files
+
+External access (opt-in):
+  access setup               Build and verify the isolated Git worker image
+  access configure NAME [--target NAME --url HTTPS_URL --branch BRANCH]
+      [--fetch|--no-fetch] [--push|--no-push]
+                             Save exact Git grants; does not activate them
+  access grant NAME --target TARGET --url HTTPS_URL --branch BRANCH [--fetch] [--push]
+                             Add branch grants without replacing saved grants
+  access apply NAME          Apply saved grants for the instance's current network profile
+  access disable NAME        Immediately revoke grants; restart to remove the endpoint mount
+  access show [NAME]         Show configured and active grants
+  access credential list|set|remove
+                             Manage target credentials on the WSL side
 
 Diagnostics:
   doctor [NAME]              Check setup and selected instance health

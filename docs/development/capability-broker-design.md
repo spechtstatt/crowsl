@@ -305,6 +305,14 @@ dirty tracked file was preserved and the mounted endpoint directory contained on
 It did not perform a remote Git operation through the endpoint or test credential exposure,
 real authorization, agent tool discovery, concurrency or production lifecycle management.
 
+A later optional run used a test-only host credential and worker to push the same container
+fixture commit to the private GitHub test repository, fetch it back and return the bundle to
+the Pi container. The selected OID matched, the dirty worktree stayed intact, and the uniquely
+named remote branch was removed. The container still had `Network=none`. This was a temporary
+stub and Quadlet override, not the `crowsl access` implementation. The remote worker shared
+the host network and held the credential in its environment; provider permissions limited it
+to the test repository, but isolation from same-user host processes was not established.
+
 ## Agent integration evidence
 
 The bundled Pi Terminal is pinned to 1.5.2; its [upstream README](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/README.md)

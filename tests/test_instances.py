@@ -29,7 +29,7 @@ WORKSPACE_ROOT="$HOME/workspace"
 DEFAULT_IMAGE=localhost/crowsl-pi:test
 mkdir -p "$INSTANCE_DIR" "$QUADLET_DIR" "$WORKSPACE_ROOT" "$HOME/ca"
 printf trust > "$HOME/ca/ca-certificates.crt"
-for module in common workspace proxy network_changes instances images certificates ui startup; do source "$KIT_DIR/lib/$module.sh"; done
+for module in common workspace proxy network_changes access_service instances images certificates ui startup; do source "$KIT_DIR/lib/$module.sh"; done
 image_supports_preview() {{ return 0; }}
 podman() {{ echo unexpected-podman >&2; return 1; }}
 ca_directory() {{ echo "$HOME/ca"; }}
@@ -498,6 +498,243 @@ cat "$QUADLET_DIR/crowsl-alpha.container"
         self.assertIn('NoNewPrivileges=true', result.stdout)
         self.assertIn('DropCapability=all', result.stdout)
         self.assertNotIn('PublishPort=', result.stdout)
+
+    def test_quadlet_mounts_access_endpoint_only_for_applied_enabled_online_policy(self):
+        policy = ('{"version":1,"instance":"alpha","enabled":true,'
+                  '"network":"github-copilot",'
+                  '"targets":{"origin":"https://github.com/acme/widget.git"},'
+                  '"operations":{"git.fetch":{"origin":["refs/heads/main"]}}}')
+        fixture = {
+            'config/crowsl/containers/alpha.conf':
+                'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=pi\n'
+                'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\n'
+                'INSTANCE_NETWORK=github-copilot\n',
+            'config/crowsl/access/active/alpha.json': policy,
+        }
+        result = self.run_shell('''
+access_service_unit alpha
+chmod 600 "$STATE_DIR/access/active/alpha.json"
+chmod 700 "$STATE_DIR/access" "$STATE_DIR/access/active"
+load_instance alpha
+write_quadlet alpha
+cat "$QUADLET_DIR/crowsl-alpha.container"
+cat "$HOME/config/systemd/user/crowsl-access-alpha.service"
+        ''', fixture)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Wants=crowsl-access-alpha.service', result.stdout)
+        self.assertIn('/crowsl-access/alpha:/run/crowsl-access:ro', result.stdout)
+        self.assertIn('PartOf=crowsl-alpha.service', result.stdout)
+
+        offline = dict(fixture)
+        offline['config/crowsl/containers/alpha.conf'] = (
+            fixture['config/crowsl/containers/alpha.conf'].replace(
+                'INSTANCE_NETWORK=github-copilot', 'INSTANCE_NETWORK=offline'))
+        result = self.run_shell('''
+write_quadlet alpha
+cat "$QUADLET_DIR/crowsl-alpha.container"
+''', offline)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('crowsl-access-alpha.service', result.stdout)
+        self.assertNotIn('/run/crowsl-access', result.stdout)
+
+    def test_active_access_and_preview_keep_separate_private_mounts_and_dependencies(self):
+        policy = ('{"version":1,"instance":"alpha","enabled":true,'
+                  '"network":"github-copilot",'
+                  '"targets":{"origin":"https://github.com/acme/widget.git"},'
+                  '"operations":{"git.fetch":{"origin":["refs/heads/main"]}}}')
+        fixture = {
+            'config/crowsl/containers/alpha.conf':
+                'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=pi\n'
+                'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\n'
+                'INSTANCE_NETWORK=github-copilot\nINSTANCE_PREVIEW_PORT=4173\n',
+            'config/crowsl/access/active/alpha.json': policy,
+        }
+        result = self.run_shell('''
+chmod 600 "$STATE_DIR/access/active/alpha.json"
+chmod 700 "$STATE_DIR/access" "$STATE_DIR/access/active"
+load_instance alpha
+write_quadlet alpha
+cat "$QUADLET_DIR/crowsl-alpha.container"
+rm "$STATE_DIR/access/active/alpha.json"
+write_quadlet alpha
+printf '\n---DISABLED---\n'
+cat "$QUADLET_DIR/crowsl-alpha.container"
+''', fixture)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second = result.stdout.split('---DISABLED---', 1)
+        self.assertIn('Wants=crowsl-access-alpha.service', first)
+        self.assertIn('Wants=crowsl-preview-alpha.service', first)
+        self.assertIn('/run/crowsl-access:ro', result.stdout)
+        self.assertIn('/run/crowsl-preview:rw', result.stdout)
+        self.assertIn('Network=none', result.stdout)
+        self.assertNotIn('/crowsl/proxy:/', result.stdout)
+        self.assertIn('Wants=crowsl-preview-alpha.service', second)
+        self.assertNotIn('Wants=crowsl-access-alpha.service', second)
+        self.assertNotIn('/run/crowsl-access:ro', second)
+        self.assertIn('/run/crowsl-preview:rw', second)
+
+    def test_access_endpoint_wait_fails_closed_when_socket_does_not_appear(self):
+        result = self.run_shell('''
+systemctl() { return 0; }
+fail() { echo "$*" >&2; return 1; }
+access_service_wait alpha
+''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('did not become ready', result.stderr)
+
+    def test_restart_waits_for_broker_after_stopping_old_container(self):
+        result = self.run_shell('''
+systemctl() { echo "systemctl $*" >> "$HOME/order"; return 0; }
+podman() { echo "podman $*" >> "$HOME/order"; return 0; }
+access_service_enabled() { return 0; }
+access_service_wait() { echo "broker ready" >> "$HOME/order"; }
+proxy_require() { return 0; }
+ensure_podman_mount() { return 0; }
+workspace_check_writable() { return 0; }
+write_quadlet() { return 0; }
+finish_instance_start() { return 0; }
+service_action restart alpha
+cat "$HOME/order"
+''', {'config/crowsl/containers/alpha.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_WORKSPACE=/workspace\n'
+      'INSTANCE_NETWORK=github-copilot\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        stop = lines.index('systemctl --user stop crowsl-alpha.service')
+        remove = next(i for i, line in enumerate(lines) if line.startswith('podman rm '))
+        broker = lines.index('systemctl --user start crowsl-access-alpha.service')
+        ready = lines.index('broker ready')
+        start = lines.index('systemctl --user start crowsl-alpha.service')
+        self.assertLess(stop, remove)
+        self.assertLess(remove, broker)
+        self.assertLess(broker, ready)
+        self.assertLess(ready, start)
+
+    def test_create_invalidates_stale_active_access_before_saving_instance(self):
+        result = self.run_shell('''
+python3 - "$STATE_DIR/access" "$KIT_DIR/network" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import access_state
+state = access_state.AccessState(sys.argv[1])
+state.configure("alpha", {"version": 1, "instance": "alpha", "enabled": True,
+    "targets": {"origin": "https://github.com/acme/widget.git"},
+    "operations": {"git.fetch": {"origin": ["refs/heads/main"]}}})
+state.apply_configured("alpha", trusted_network_profile="restricted")
+PY
+mkdir -p "$STATE_DIR/access/credentials"
+printf 'shared target credential\n' > "$STATE_DIR/access/credentials/origin.json"
+chmod 600 "$STATE_DIR/access/credentials/origin.json"
+prepare_image() { :; }
+resolve_image() { printf 'localhost/crowsl-pi:test\n'; }
+validate_image() { :; }
+image_variant() { printf 'pi\n'; }
+policy_names() { printf 'restricted\n'; }
+profile_info() { :; }
+policy() { :; }
+podman() { printf '%s\n' 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'; }
+write_quadlet() { QUADLET_CHANGED=no; }
+[[ ! -e "$(instance_file alpha)" ]]
+configure_instance create alpha --image pi --workspace "$WORKSPACE_ROOT" --profile restricted --no-start
+[[ -f "$(instance_file alpha)" ]]
+[[ -f "$STATE_DIR/access/configured/alpha.json" ]]
+[[ -f "$STATE_DIR/access/credentials/origin.json" ]]
+! access_service_enabled alpha
+python3 - "$STATE_DIR/access" "$KIT_DIR/network" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import access_state
+active = access_state.AccessState(sys.argv[1]).load_active("alpha", trusted_network_profile="offline")
+assert active["enabled"] is False and active["operations"] == {}
+PY
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Created instance: alpha', result.stdout)
+
+    def test_profile_round_trip_does_not_restore_old_access_grants(self):
+        result = self.run_shell('''
+python3 - "$STATE_DIR/access" "$KIT_DIR/network" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import access_state
+state = access_state.AccessState(sys.argv[1])
+state.configure("alpha", {"version": 1, "instance": "alpha", "enabled": True,
+    "targets": {"origin": "https://github.com/acme/widget.git"},
+    "operations": {"git.fetch": {"origin": ["refs/heads/main"]}}})
+state.apply_configured("alpha", trusted_network_profile="restricted")
+PY
+policy_names() { printf 'restricted\n'; }
+profile_info() { :; }
+policy() { :; }
+resolve_image() { printf '%s\n' "$1"; }
+validate_image() { :; }
+image_variant() { printf 'pi\n'; }
+write_quadlet() { QUADLET_CHANGED=no; }
+load_instance alpha
+access_service_enabled alpha
+configure_instance configure alpha --profile offline
+configure_instance configure alpha --profile restricted
+load_instance alpha
+! access_service_enabled alpha
+python3 - "$STATE_DIR/access" "$KIT_DIR/network" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import access_state
+state = access_state.AccessState(sys.argv[1])
+configured = state.load_configured("alpha")
+active = state.load_active("alpha", trusted_network_profile="offline")
+assert configured["enabled"] is True
+assert configured["operations"]["git.fetch"]["origin"] == ["refs/heads/main"]
+assert active["enabled"] is False and active["operations"] == {}
+PY
+''', {'config/crowsl/containers/alpha.conf':
+      'INSTANCE_IMAGE=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi\nINSTANCE_WORKSPACE=/workspace\n'
+      'INSTANCE_NETWORK=restricted\n'})
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_delete_removes_instance_access_snapshots_but_preserves_shared_credentials(self):
+        result = self.run_shell('''
+python3 - "$STATE_DIR/access" "$KIT_DIR/network" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import access_state
+state = access_state.AccessState(sys.argv[1])
+state.configure("alpha", {"version": 1, "instance": "alpha", "enabled": True,
+    "targets": {"origin": "https://github.com/acme/widget.git"},
+    "operations": {"git.fetch": {"origin": ["refs/heads/main"]}}})
+state.apply_configured("alpha", trusted_network_profile="restricted")
+PY
+mkdir -p "$STATE_DIR/access/credentials"
+printf 'shared target credential\n' > "$STATE_DIR/access/credentials/origin.json"
+chmod 600 "$STATE_DIR/access/credentials/origin.json"
+load_instance alpha
+access_service_enabled alpha
+confirm_action() { return 0; }
+systemctl() { return 0; }
+podman() { return 0; }
+logger() { :; }
+delete_instance alpha
+[[ ! -e "$STATE_DIR/access/configured/alpha.json" ]]
+[[ ! -e "$STATE_DIR/access/active/alpha.json" ]]
+[[ -f "$STATE_DIR/access/credentials/origin.json" ]]
+cat > "$(instance_file alpha)" <<'CONF'
+INSTANCE_IMAGE=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+INSTANCE_POLICY_VERSION=2
+INSTANCE_VARIANT=pi
+INSTANCE_WORKSPACE=/workspace
+INSTANCE_NETWORK=restricted
+CONF
+if access_service_enabled alpha; then
+  echo 'recreated instance inherited deleted access grants' >&2
+  exit 1
+fi
+''', {'config/crowsl/containers/alpha.conf':
+      'INSTANCE_IMAGE=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi\nINSTANCE_WORKSPACE=/workspace\n'
+      'INSTANCE_NETWORK=restricted\n'})
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn('Deleted instance alpha', result.stdout)
 
     def test_missing_legacy_network_field_stays_unrestricted_and_cannot_regenerate(self):
         result = self.run_shell('load_instance old; echo "$INSTANCE_NETWORK"; write_quadlet old',
