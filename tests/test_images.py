@@ -72,6 +72,13 @@ if prepare_image pi; then echo unexpected-continuation; else exit $?; fi
             self.assertNotIn('COPY host-ca', text)
             self.assertNotIn('@latest', text)
             self.assertIn('io.crowsl.managed="true"', text)
+        pi_recipe = (ROOT / 'images/pi/Containerfile').read_text()
+        self.assertIn('RUN --mount=type=secret,id=host_ca,required=true,mode=0444', pi_recipe)
+        self.assertIn("s|http://deb.debian.org|https://deb.debian.org|g", pi_recipe)
+        self.assertIn("s|http://security.debian.org|https://security.debian.org|g", pi_recipe)
+        self.assertEqual(pi_recipe.count('Acquire::https::CAInfo=/run/secrets/host_ca'), 2)
+        self.assertNotIn('Acquire::https::Verify-Peer=false', pi_recipe)
+        self.assertNotIn('Acquire::https::Verify-Host=false', pi_recipe)
         self.assertNotEqual(self.shell('image_build ../escape').returncode, 0)
 
     def test_failed_build_never_reports_ready_even_in_conditional(self):

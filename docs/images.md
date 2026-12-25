@@ -102,6 +102,11 @@ Create a new override directory on Windows before using it.
 
 Build from `images/` as the shared context. `crowsl image build --image VARIANT` supplies Linux trust with
 Podman's `--secret id=host_ca,src=/etc/ssl/certs/ca-certificates.crt`. The CA file is never copied into an image layer.
+The Pi base image switches Debian archive and security sources to HTTPS before APT runs and points APT
+at this secret bundle for both metadata and package downloads. APT peer and hostname verification and
+Debian repository signature checks remain enabled. The temporary secret mount is readable by APT's
+unprivileged fetcher during that build step, then disappears with the step and is not included in the
+image. Other bundled variants inherit the Pi base and do not perform separate APT downloads.
 At runtime mount the managed CA **directory** read-only at `/run/crowsl-ca`; applications use its
 `ca-certificates.crt`. This lets atomic bundle updates become visible without baking corporate trust into an image.
 There is no Windows CA/private-key mount. System packages are installed during the build, not at startup.
