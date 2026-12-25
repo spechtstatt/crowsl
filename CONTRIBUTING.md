@@ -13,6 +13,14 @@ application. Documentation, assets, and similar non-application changes may
 proceed without an issue. Changes that also affect application behavior still
 require one.
 
+**Investigation-only issues:** Issues may track research, design, feasibility studies or
+proofs of concept without being assigned to a milestone. Define the expected outcome and
+record findings, evidence and limitations in the issue or another agreed location. When no
+repository changes are intended for integration, no branch, commit, pull request or merge is
+required. Preserve any experimental or uncommitted work. If the investigation results in
+changes intended for the repository, follow the applicable issue-based or milestone-based
+workflow. Track subsequent application changes in an issue before implementation.
+
 Choose the workflow based on the requested scope. Use issue-based work for an
 individual issue unless milestone-based work is requested. Use milestone-based
 work when working through a milestone. For an exempt change without an issue,

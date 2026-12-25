@@ -33,7 +33,7 @@ for module in common workspace proxy network_changes instances images certificat
 image_supports_preview() {{ return 0; }}
 ca_directory() {{ echo "$HOME/ca"; }}
 resolve_workspace() {{ echo "$WORKSPACE_ROOT"; }}
-systemctl() {{ return 0; }}
+systemctl() {{ if [[ "$*" == *'is-active'* ]]; then echo "${{SERVICE_STATE:-active}}"; else return 0; fi; }}
 wait_instance_ready() {{ return 0; }}
 ensure_agent_setup() {{ return 0; }}
 prepare_paperclip() {{ return 0; }}
@@ -146,6 +146,7 @@ cat "$QUADLET_DIR/crowsl-web.container"
 applied_alias=$(workspace_alias_path "$INSTANCE_WORKSPACE")
 INSTANCE_WORKSPACE="$WORKSPACE_ROOT/ClientB/Script Rig"
 save_instance
+timeout() { shift; "$@"; }
 show_ui_endpoint web
 instance_ui_url web inactive
 ''')
@@ -155,6 +156,61 @@ instance_ui_url web inactive
         old = '18732/?cwd=%2Fpi%2F0%2FClientA~Script%2B20Rig'
         self.assertIn(old + ' (available while running)', result.stdout)
         self.assertTrue(result.stdout.endswith(old.replace('ClientA', 'ClientB')))
+
+    def test_doctor_and_list_use_the_configured_alias_for_inactive_pi_web(self):
+        result = self.run_shell('''
+WINDOWS_WORKSPACE='C:/Projects'
+SERVICE_STATE=inactive
+WORKSPACE_ALIAS_NAMESPACE=0
+resolve_workspace() { printf '%s\\n' "$1"; }
+podman() {
+  case "$1 $2 $*" in
+    'image inspect '*io.crowsl.pi-web*) echo agegr ;;
+    'image inspect '*io.crowsl.workspace-alias*) echo 2 ;;
+    *) return 1 ;;
+  esac
+}
+INSTANCE_NAME=web INSTANCE_IMAGE=sha256:456 INSTANCE_WORKSPACE="$WORKSPACE_ROOT/ClientA/Script Rig"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_NETWORK=offline
+INSTANCE_VARIANT=pi-web INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT=18732
+save_instance
+write_quadlet web
+timeout() { shift; "$@"; }
+show_ui_endpoint web
+SERVICE_STATE=failed
+show_ui_endpoint web
+all_instances() { printf 'web\\n'; }
+timeout() { echo inactive; }
+list_instances
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = 'http://127.0.0.1:18732/?cwd=%2Fpi%2F0%2FClientA~Script%2B20Rig'
+        self.assertEqual(result.stdout.count(expected), 3, result.stdout)
+        self.assertIn('(inactive)', result.stdout)
+        self.assertIn('(failed)', result.stdout)
+
+    def test_unknown_state_and_unavailable_active_inspection_fall_back_to_workspace(self):
+        result = self.run_shell('''
+WINDOWS_WORKSPACE='C:/Projects'
+podman() {
+  case "$1 $2 $*" in
+    'image inspect '*io.crowsl.pi-web*) echo agegr ;;
+    'image inspect '*io.crowsl.workspace-alias*) echo 2 ;;
+    *) return 1 ;;
+  esac
+}
+INSTANCE_NAME=web INSTANCE_IMAGE=sha256:456 INSTANCE_WORKSPACE="$WORKSPACE_ROOT/ClientA/Script Rig"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_NETWORK=offline
+INSTANCE_VARIANT=pi-web INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT=18732
+save_instance
+timeout() { shift; "$@"; }
+instance_ui_url web unknown
+SERVICE_STATE=active
+show_ui_endpoint web
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count('http://127.0.0.1:18732/?cwd=%2Fworkspace'), 2)
+        self.assertIn('(available while running)', result.stdout)
 
     def test_image_pinning_accepts_full_bare_and_prefixed_ids(self):
         digest = '64c50c749b954cef1fdef96622010521a3df4c097234afa8e5e7394dc6e5cd64'
@@ -725,7 +781,7 @@ service_action start dev
                        f'INSTANCE_UI_PORT={port}\nINSTANCE_PREVIEW_PORT=4174\nINSTANCE_NETWORK=offline\n'
                        'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\n'})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stderr.count('Starting instance dev ...'), 1)
+                self.assertEqual(result.stderr.count('Starting instance dev. This may take some time...'), 1)
                 self.assertIn('Instance dev is already running.', result.stdout)
                 self.assertEqual(result.stderr.count(f'Waiting for {label}.'), 2)
                 self.assertEqual(result.stdout.count(f'{label} is ready.'), 2)

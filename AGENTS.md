@@ -16,10 +16,23 @@
 ## Non-negotiable boundaries
 
 - New agent containers use `Network=none`, `NoNewPrivileges` and dropped capabilities.
-  Mount only the instance's own proxy/UI directory, never their shared parent. A dedicated
-  user-owned shared configuration directory may be mounted read-only; it must contain no secrets
-  and all its contents are visible to every instance. Never mount a host control socket or generic
-  network tunnel. Preserve public-address filtering and default-deny hostname rules.
+  Mount only the instance's own proxy/UI directory and any explicitly enabled, dedicated
+  per-instance `crowsl access` endpoint, never their shared parents. A dedicated user-owned
+  shared configuration directory may be mounted read-only; it must contain no secrets and all
+  its contents are visible to every instance. Never mount host control sockets or generic network
+  tunnels. Preserve public-address filtering and default-deny hostname rules.
+- CroWSL may provide an explicitly enabled, dedicated per-instance `crowsl access` endpoint for
+  approved external operations, including but not limited to Git fetch and push and GitHub or
+  Gitea issue, milestone, label and pull-request operations. Expose only named, validated operations
+  against explicitly configured targets; enforce the instance's applied access policy and reject
+  all other requests. Keep credentials on the WSL side, unreadable by and never returned to the
+  instance. Do not expose arbitrary host commands, filesystem access, HTTP requests, SSH forwarding
+  or host service controls.
+- `crowsl access` is disabled by default; offline instances must not receive external access through
+  it. Users explicitly configure and apply standing grants; ordinary starts and upgrades must not
+  expand them. Private-network targets require explicit configuration and must not create a general
+  network path into private networks. Do not run host-side Git against an agent-writable repository
+  until the execution and data-transfer boundary has been designed and verified.
 - Keep Windows interop and broad drive automount disabled; workspace mounting is explicit.
   Discover public Windows CAs with PowerShell, verify/store them in Linux and mount managed trust
   read-only. Never export private keys, bypass TLS or add another Windows mount for trust.

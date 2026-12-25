@@ -226,7 +226,7 @@ instance_ui_url() {
           fi
         done <<< "$env"
       fi
-    elif [[ "$state" != unchecked && -n "${WINDOWS_WORKSPACE:-}" ]] && image_supports_workspace_alias "$INSTANCE_IMAGE"; then
+    elif [[ "$state" == inactive || "$state" == failed ]] && [[ -n "${WINDOWS_WORKSPACE:-}" ]] && image_supports_workspace_alias "$INSTANCE_IMAGE"; then
       if env=$(resolve_workspace "$INSTANCE_WORKSPACE" 2>/dev/null) && line=$(workspace_alias_path "$env" 2>/dev/null); then
         workspace=$line
       fi
@@ -265,7 +265,7 @@ service_action() {
     systemctl --user daemon-reload || return
   fi
   if [[ "$action" != stop ]]; then
-    notice "Starting instance $name ..."
+    notice "Starting instance $name. This may take some time..."
   fi
   case "$action" in
     restart)
