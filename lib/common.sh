@@ -59,6 +59,19 @@ Advanced network profiles:
   network profiles show [--profile PROFILE]
                              Inspect network profiles and their rule files
 
+External access (opt-in):
+  access setup               Build and verify the isolated Git worker image
+  access configure NAME [--target NAME --url HTTPS_URL --branch BRANCH]
+      [--fetch|--no-fetch] [--push|--no-push]
+                             Save exact Git grants; does not activate them
+  access grant NAME --target TARGET --url HTTPS_URL --branch BRANCH [--fetch] [--push]
+                             Add branch grants without replacing saved grants
+  access apply NAME          Apply saved grants for the instance's current network profile
+  access disable NAME        Immediately revoke grants; restart to remove the endpoint mount
+  access show [NAME]         Show configured and active grants
+  access credential list|set|remove
+                             Manage target credentials on the WSL side
+
 Diagnostics:
   doctor [NAME]              Check setup and selected instance health
   doctor deep [--image VARIANT] [--json]

@@ -25,6 +25,7 @@ crowsl
 diagnostics/deep.py
 diagnostics/pi_probe.mjs
 diagnostics/security.py
+docs/access.md
 docs/architecture.md
 docs/assets/agent-browser.svg
 docs/assets/agent-coordination.svg
@@ -41,6 +42,8 @@ docs/provisioning.md
 docs/status.md
 docs/templates.md
 docs/upgrades.md
+images/access-worker/Containerfile
+images/access-worker/worker.py
 images/development/AGENTS.md
 images/development/README.md
 images/development/java-trust.py
@@ -50,9 +53,13 @@ images/pi-web/Containerfile
 images/pi-web/package-lock.json
 images/pi-web/package.json
 images/pi/Containerfile
+images/pi/crowsl-access-client.py
 images/pi/crowsl-shared-instructions.mjs
 images/pi/proxy-entrypoint.sh
 install-manifest.txt
+lib/access_cli.sh
+lib/access_image.sh
+lib/access_service.sh
 lib/agent_setup.sh
 lib/certificates.sh
 lib/cli.sh
@@ -79,6 +86,16 @@ lib/upgrade.sh
 lib/upgrade_state.py
 lib/workspace.sh
 migrations/0.5.2/001_network_user_files.py
+network/access_broker.py
+network/access_cli.py
+network/access_git.py
+network/access_handler.py
+network/access_policy.py
+network/access_protocol.py
+network/access_relay.py
+network/access_remote.py
+network/access_service.py
+network/access_state.py
 network/agent_setup.py
 network/container_state.py
 network/inspection.py
