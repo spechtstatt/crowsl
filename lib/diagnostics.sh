@@ -4,7 +4,7 @@
 # Read-only, bounded health snapshot; review/redact output before sharing.
 
 doctor_health() {
-  local name=${1:-} job_count fs root_fs proxy_state svc errors=0 rootless pid workspace actual variant
+  local name=${1:-} job_count fs root_fs proxy_state svc errors=0 rootless pid workspace actual variant applied running_image
   printf 'CroWSL %s diagnostics\n\n' "$(kit_version)"
   printf 'Installation and WSL\n'
   if [[ -r "$KIT_DIR/install-manifest.txt" && -r "$KIT_DIR/VERSION" && -r "$KIT_DIR/crowsl" ]]; then
@@ -63,6 +63,38 @@ doctor_health() {
     svc=$(timeout 3s systemctl --user is-active "$(service_name "$name")" 2>/dev/null || :)
     printf '\nInstance %s\n  Service: %s\n  Network profile: %s\n' "$name" "${svc:-unknown}" "$INSTANCE_NETWORK"
     show_ui_endpoint "$name"
+    if [[ -n "${INSTANCE_PREVIEW_PORT:-}" ]]; then
+      if [[ "$svc" == active ]]; then
+        if ! image_supports_preview "$INSTANCE_IMAGE"; then
+          log 'INFO configured image lacks preview support; checking the running container image'
+        fi
+        running_image=$(podman inspect --format '{{.Image}}' "crowsl-$name" 2>/dev/null || :)
+        if [[ -z "$running_image" ]]; then
+          log 'UNKNOWN running container image; preview relay support cannot be verified'
+          errors=1
+        elif ! image_supports_preview "$running_image"; then
+          log 'FAIL running container image lacks the preview relay'
+          errors=1
+        else
+          applied=$(preview_service_port "$name" 2>/dev/null || :)
+          if [[ "$applied" =~ ^[0-9]+$ ]]; then
+            if [[ "$applied" != "$INSTANCE_PREVIEW_PORT" ]]; then
+              log "WARN preview listener is on port $applied; configured port $INSTANCE_PREVIEW_PORT applies after restart"
+            fi
+            if ! timeout 8s python3 "$KIT_DIR/network/ui.py" --instance "$name" \
+              --port "$applied" --check-preview; then
+              log "FAIL preview listener or instance socket check; inspect crowsl-preview-$name.service"
+              errors=1
+            fi
+          else
+            log 'UNKNOWN preview listener port; its service process could not be verified'
+            errors=1
+          fi
+        fi
+      else
+        log 'SKIP preview listener and upstream socket checks (instance is not active)'
+      fi
+    fi
     if workspace=$(resolve_workspace "$INSTANCE_WORKSPACE"); then
       if podman_mount_visible "$workspace"; then log 'PASS selected instance workspace is visible to Podman';
       else log 'FAIL selected instance workspace is not visible to Podman'; errors=1; fi

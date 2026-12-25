@@ -6,7 +6,9 @@ an individual Unix socket for each migrated/new instance.
 
 Effective rules combine **common + image + selected network preset + instance additions**.
 Corporate CA trust is managed in Linux and mounted read-only into containers; it is not baked into the new images.
-Browser environments use a fixed local socket bridge instead of publishing container network ports.
+Browser environments use fixed per-instance local socket bridges instead of publishing container network
+ports. Each instance also has a loopback-only Windows-host preview listener that forwards its own socket
+to container loopback port 4173; containers retain `Network=none`.
 
 CroWSL aims to give users one guided setup and a consistent day-to-day workflow across images.
 It manages runtime dependencies, image builds, and service configuration. Users choose which
@@ -20,7 +22,7 @@ workspace to share, which network access to allow, and which provider to sign in
 | `~/.config/crowsl` | Your settings, instance definitions and local policy additions |
 | `~/.config/crowsl/shared` | User-owned shared agent instructions and Git identity, mounted read-only into instances |
 | Podman named volumes | Persistent agent authentication, sessions and application state |
-| `$XDG_RUNTIME_DIR/crowsl` | Disposable proxy/UI sockets and loaded policy snapshots |
+| `$XDG_RUNTIME_DIR/crowsl` | Disposable proxy/UI/preview sockets and loaded policy snapshots |
 
 Application updates preserve user settings and volumes. New instances pin an image ID; building another image
 does not silently switch existing instances to it.

@@ -87,8 +87,10 @@ async def forward(reader, writer, endpoint, status=None):
         await close_writer(writer)
 
 
-def endpoint(instance):
-    return Path(os.environ['XDG_RUNTIME_DIR']) / 'crowsl/ui' / name(instance) / 'ui.sock'
+def endpoint(instance, preview=False):
+    kind = 'preview' if preview else 'ui'
+    sock = 'preview.sock' if preview else 'ui.sock'
+    return Path(os.environ['XDG_RUNTIME_DIR']) / 'crowsl' / kind / name(instance) / sock
 
 
 def check_browser_path(instance, variant, port):
@@ -126,9 +128,31 @@ def check_browser_path(instance, variant, port):
     return 1
 
 
-async def serve(instance, port):
-    target = endpoint(instance)
-    status = UpstreamStatus(instance)
+def check_preview_path(instance, port):
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=2):
+            print('PASS preview listener: configured WSL loopback port accepts connections')
+    except OSError as error:
+        print(f'FAIL preview listener {socket_failure(error)}')
+        return 1
+    try:
+        target = endpoint(instance, True)
+        if not stat.S_ISSOCK(target.stat().st_mode):
+            print('FAIL preview upstream path is not a Unix socket')
+            return 1
+        with socket.socket(socket.AF_UNIX) as upstream:
+            upstream.settimeout(2)
+            upstream.connect(str(target))
+        print('PASS preview socket: instance upstream accepts connections (listener-to-socket forwarding not verified)')
+        return 0
+    except (KeyError, OSError) as error:
+        print(f'FAIL preview upstream socket {socket_failure(error)}')
+        return 1
+
+
+async def serve(instance, port, preview=False):
+    target = endpoint(instance, preview)
+    status = UpstreamStatus(('preview ' if preview else 'UI ') + instance)
     clients = set()
     def connect(reader, writer):
         task = asyncio.create_task(forward(reader, writer, target, status))
@@ -149,14 +173,14 @@ async def serve(instance, port):
         await server.wait_closed()
 
 
-async def run(instance, port, prepare_pi_web=False):
+async def run(instance, port, prepare_pi_web=False, preview=False):
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     try:
         if prepare_pi_web:
             from pi_web import prepare_workspace
             await asyncio.to_thread(prepare_workspace, endpoint(instance))
-        await serve(instance, port)
+        await serve(instance, port, preview)
     except asyncio.CancelledError:
         pass
     finally:
@@ -171,13 +195,17 @@ def main():
                         help='check the existing listener, socket and application API')
     parser.add_argument('--prepare-pi-web', action='store_true',
                         help='register /workspace only when Pi Web has no workspaces')
+    parser.add_argument('--preview', action='store_true', help='forward the per-instance development preview socket')
+    parser.add_argument('--check-preview', action='store_true', help='check preview listener and upstream socket')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error('port must be between 1 and 65535')
     if args.check:
         return check_browser_path(args.instance, args.check, args.port)
+    if args.check_preview:
+        return check_preview_path(args.instance, args.port)
     try:
-        asyncio.run(run(args.instance, args.port, args.prepare_pi_web))
+        asyncio.run(run(args.instance, args.port, args.prepare_pi_web, args.preview))
     except (OSError, KeyError, ValueError) as error:
         print(f'UI transport unavailable (check runtime socket, loopback port and workspace API): {error}', file=sys.stderr)
         return 1

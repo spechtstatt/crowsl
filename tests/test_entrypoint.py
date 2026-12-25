@@ -40,6 +40,25 @@ class EntrypointTests(unittest.TestCase):
         self.assertIn('unsupported UI application port', result.stderr)
         self.assertNotIn('application-started', result.stdout)
 
+    def test_preview_relay_targets_only_container_loopback_4173(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            preview = root / 'preview'
+            preview.mkdir()
+            record = root / 'socat-args'
+            stub = root / 'socat'
+            stub.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{record}"\nexec sleep 30\n')
+            stub.chmod(0o755)
+            script = ENTRYPOINT.read_text().replace('/run/crowsl-preview', str(preview))
+            result = subprocess.run(['bash', '-c', script, 'entrypoint', 'one', '--', 'sleep', '0.1'],
+                                    env=dict(self.env, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                                             CROWSL_PROXY_ENABLED='0', CROWSL_PREVIEW_ENABLED='1'),
+                                    text=True, capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'UNIX-LISTEN:{preview}/preview.sock,mode=0600,fork TCP:127.0.0.1:4173',
+                          record.read_text())
+            self.assertFalse((preview / 'preview.sock').exists())
+
     def test_workspace_alias_exists_before_launch_and_rejects_retargeting(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

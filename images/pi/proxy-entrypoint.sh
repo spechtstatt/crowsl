@@ -45,6 +45,7 @@ if [[ -n ${CROWSL_WORKSPACE_ALIAS:-} ]]; then
 fi
 children=()
 ui_socket=''
+preview_socket=''
 cleanup() {
   local child
   trap - EXIT TERM INT
@@ -52,6 +53,9 @@ cleanup() {
   for child in "${children[@]}"; do wait "$child" 2>/dev/null || :; done
   if [[ -n "$ui_socket" ]]; then
     rm -f -- "$ui_socket" && printf 'CroWSL UI %s: shutdown cleared relay socket\n' "$name" >&2
+  fi
+  if [[ -n "$preview_socket" ]]; then
+    rm -f -- "$preview_socket" && printf 'CroWSL preview %s: shutdown cleared relay socket\n' "$name" >&2
   fi
 }
 trap cleanup EXIT
@@ -79,6 +83,17 @@ if [[ -n ${CROWSL_UI_PORT:-} ]]; then
   setsid socat UNIX-LISTEN:"$ui_socket",mode=0600,fork TCP:127.0.0.1:"$CROWSL_UI_PORT" &
   children+=("$!")
   printf 'CroWSL UI %s: starting relay socket\n' "$name" >&2
+fi
+if [[ ${CROWSL_PREVIEW_ENABLED:-0} == 1 ]]; then
+  [[ -d /run/crowsl-preview && -w /run/crowsl-preview ]] || { echo 'ERROR: dedicated preview directory missing' >&2; exit 1; }
+  preview_socket=/run/crowsl-preview/preview.sock
+  [[ ! -e "$preview_socket" || -S "$preview_socket" ]] || exit 1
+  if [[ -S "$preview_socket" ]]; then printf 'CroWSL preview %s: replacing stale relay socket\n' "$name" >&2; fi
+  rm -f -- "$preview_socket"
+  umask 077
+  setsid socat UNIX-LISTEN:"$preview_socket",mode=0600,fork TCP:127.0.0.1:4173 &
+  children+=("$!")
+  printf 'CroWSL preview %s: forwarding container loopback port 4173\n' "$name" >&2
 fi
 if (( $# )); then
   setsid "$@" &

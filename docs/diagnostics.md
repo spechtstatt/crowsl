@@ -31,6 +31,10 @@ messages contain the instance name and failure reason. CroWSL logs socket setup 
 own cleanup actions, including the run ID for disposable deep checks. External removal
 can still leave a missing-socket message without a corresponding cleanup event.
 
+For configured development previews, `crowsl doctor NAME` checks the WSL loopback listener
+and the instance's preview Unix socket while the instance runs. This is a transport check;
+it does not establish that a development server is listening on container port 4173.
+
 `doctor network [NAME]` displays the selected instance's recorded proxy requests; it does
 **not** actively test connectivity. Optional filters are `--blocked` or `--allowed`,
 `--limit N` (1–10000), and `--follow` (`-f`). An omitted instance follows the same selection

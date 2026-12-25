@@ -18,6 +18,7 @@ load_instance() {
   INSTANCE_VOLUMES=''
   INSTANCE_AUTOSTART='no'
   INSTANCE_UI_PORT=''
+  INSTANCE_PREVIEW_PORT=''
   INSTANCE_VARIANT=''
   INSTANCE_POLICY_VERSION=1
   INSTANCE_NETWORK='unrestricted' # legacy instances retain their previous networking
@@ -40,6 +41,7 @@ save_instance() {
   temporary=$(mktemp "$INSTANCE_DIR/.instance.XXXXXX") || return
   {
     printf 'INSTANCE_UI_PORT=%q\n' "${INSTANCE_UI_PORT:-}"
+    printf 'INSTANCE_PREVIEW_PORT=%q\n' "${INSTANCE_PREVIEW_PORT:-}"
     printf 'INSTANCE_VARIANT=%q\n' "${INSTANCE_VARIANT:-}"
     printf 'INSTANCE_POLICY_VERSION=%q\n' "${INSTANCE_POLICY_VERSION:-1}"
     printf 'INSTANCE_IMAGE=%q\n' "$INSTANCE_IMAGE"
@@ -89,6 +91,7 @@ write_quadlet() {
     if [[ "$agegr" == yes ]]; then printf '[Quadlet]\nDefaultDependencies=false\n\n'; fi
     printf '[Unit]\nDescription=CroWSL - %s\n' "$name"
     if [[ -n "${INSTANCE_UI_PORT:-}" ]]; then printf 'Wants=crowsl-ui-%s.service\n' "$name"; fi
+    [[ -z "${INSTANCE_PREVIEW_PORT:-}" ]] || printf 'Wants=crowsl-preview-%s.service\n' "$name"
     printf '\n'
     printf '[Container]\n'
     printf 'Image=%s\n' "$INSTANCE_IMAGE"
@@ -171,6 +174,13 @@ write_quadlet() {
       esac
     fi
 
+    if [[ -n "${INSTANCE_PREVIEW_PORT:-}" ]]; then
+      local preview_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/crowsl/preview/$name"
+      install -d -m 700 "$preview_dir" || return
+      printf 'Volume=%s:/run/crowsl-preview:rw\n' "$preview_dir"
+      printf 'Environment=CROWSL_PREVIEW_ENABLED=1\n'
+    fi
+
     while IFS= read -r line; do
       [[ -n "$line" ]] && printf 'Volume=%s\n' "$line"
     done <<< "$INSTANCE_VOLUMES"
@@ -195,6 +205,7 @@ write_quadlet() {
     [[ "$status" == 1 ]] || return "$status"
   fi
   if [[ -n "${INSTANCE_UI_PORT:-}" ]]; then write_ui_unit "$name" "$INSTANCE_UI_PORT" || return; fi
+  if [[ -n "${INSTANCE_PREVIEW_PORT:-}" ]]; then write_preview_unit "$name" "$INSTANCE_PREVIEW_PORT" || return; fi
 
 }
 
@@ -224,6 +235,8 @@ instance_ui_url() {
   fi
   printf 'http://127.0.0.1:%s%s' "$INSTANCE_UI_PORT" "$suffix"
 }
+
+instance_preview_url() { printf 'http://127.0.0.1:%s' "$INSTANCE_PREVIEW_PORT"; }
 
 all_instances() {
   local file
@@ -293,9 +306,7 @@ manage_services() {
 # probe; the forwarding service still owns the actual bind when started.
 select_ui_port() {
   local name=$1 preferred=$2 other files=()
-  while IFS= read -r other; do
-    [[ "$other" == "$name" ]] || files+=("$(instance_file "$other")")
-  done < <(all_instances)
+  while IFS= read -r other; do files+=("$(instance_file "$other")"); done < <(all_instances)
   python3 - "$preferred" "${files[@]}" <<'PYPORT'
 import re
 import socket
@@ -304,7 +315,7 @@ from pathlib import Path
 
 reserved = set()
 for filename in sys.argv[2:]:
-    for value in re.findall(r'^INSTANCE_UI_PORT=([0-9]+)$', Path(filename).read_text(), re.M):
+    for value in re.findall(r'^INSTANCE_(?:UI|PREVIEW)_PORT=([0-9]+)$', Path(filename).read_text(), re.M):
         reserved.add(int(value))
 preferred = int(sys.argv[1])
 for port in range(preferred, 65536):
@@ -322,15 +333,35 @@ else:
 PYPORT
 }
 
+select_preview_port() {
+  local name=$1 preferred=$2 other files=()
+  while IFS= read -r other; do files+=("$(instance_file "$other")"); done < <(all_instances)
+  python3 - "$preferred" "${files[@]}" <<'PYPORT'
+import re, socket, sys
+from pathlib import Path
+reserved=set()
+for filename in sys.argv[2:]:
+    text=Path(filename).read_text()
+    reserved.update(map(int, re.findall(r'^INSTANCE_(?:UI|PREVIEW)_PORT=([0-9]+)$', text, re.M)))
+for port in range(int(sys.argv[1]), 65536):
+    if port in reserved: continue
+    with socket.socket() as probe:
+        try: probe.bind(('127.0.0.1', port))
+        except OSError: continue
+    print(port); break
+else: sys.exit('Error: No available preview port; choose one with --preview-port')
+PYPORT
+}
+
 # Resolve image variants to their concrete tags; custom tags are allowed.
 configure_instance() {
-  local mode=$1 name=$2 image='' workspace='' network='' interactive=no approve=no ui_port='' start=ask
+  local mode=$1 name=$2 image='' workspace='' network='' interactive=no approve=no ui_port='' preview_port='' preview_explicit=no start=ask
   local current_image='' current_workspace='' current_network='offline' selected resolved
   shift 2
   [[ "$name" =~ ^[a-zA-Z][a-zA-Z0-9_-]*$ ]] || fail "Invalid instance name: $name"
   if [[ "$mode" == create ]]; then
     [[ ! -f "$(instance_file "$name")" ]] || fail "Instance already exists: $name"
-    INSTANCE_PORTS=''; INSTANCE_VOLUMES=''; INSTANCE_VARIANT=''; INSTANCE_POLICY_VERSION=2; INSTANCE_UI_PORT=''
+    INSTANCE_PORTS=''; INSTANCE_VOLUMES=''; INSTANCE_VARIANT=''; INSTANCE_POLICY_VERSION=2; INSTANCE_UI_PORT=''; INSTANCE_PREVIEW_PORT=''
   else
     load_instance "$name" || return
     current_image=$INSTANCE_IMAGE
@@ -344,6 +375,7 @@ configure_instance() {
       --workspace) (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail 'Missing value for --workspace'; workspace=$2; shift 2 ;;
       --profile) (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail 'Missing value for --profile'; network=$2; approve=yes; shift 2 ;;
       --ui-port) (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail 'Missing --ui-port value'; ui_port=$2; shift 2 ;;
+      --preview-port) (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail 'Missing --preview-port value'; preview_port=$2; preview_explicit=yes; shift 2 ;;
       --start|--no-start)
         [[ "$mode" == create ]] || fail "$1 is only valid with create"
         [[ "$start" == ask ]] || fail 'Supply only one of --start / --no-start'
@@ -387,6 +419,20 @@ configure_instance() {
   local variant args=()
   variant=$(image_variant "$selected")
   if [[ "$selected" == "$current_image" && -n "${INSTANCE_VARIANT:-}" ]]; then variant=$INSTANCE_VARIANT; fi
+  if [[ "$preview_explicit" != yes ]]; then preview_port=${INSTANCE_PREVIEW_PORT:-}; fi
+  if [[ "$mode" == create && -z "$preview_port" ]]; then preview_port=$(select_preview_port "$name" 4173) || return; fi
+  if [[ -n "$preview_port" ]]; then
+    [[ "$preview_port" =~ ^[0-9]{4,5}$ ]] && ((10#$preview_port >= 1024 && 10#$preview_port <= 65535)) || fail 'Preview port must be 1024..65535'
+    preview_port=$((10#$preview_port))
+  fi
+  local other
+  if [[ -n "$preview_port" ]]; then
+    while IFS= read -r other; do
+      [[ "$other" == "$name" ]] && continue
+      grep -qx "INSTANCE_PREVIEW_PORT=$preview_port" "$(instance_file "$other")" && fail "Preview port already assigned to $other; use --preview-port"
+      grep -qx "INSTANCE_UI_PORT=$preview_port" "$(instance_file "$other")" && fail "Port already assigned to $other; use --preview-port"
+    done < <(all_instances)
+  fi
   if [[ "$variant" == pi-web || "$variant" == paperclip ]]; then
     [[ -n "$ui_port" ]] || ui_port=${INSTANCE_UI_PORT:-}
     if [[ -z "$ui_port" ]]; then
@@ -400,9 +446,21 @@ configure_instance() {
     while IFS= read -r other; do
       [[ "$other" == "$name" ]] && continue
       if grep -qx "INSTANCE_UI_PORT=$ui_port" "$(instance_file "$other")"; then fail "UI port already assigned to $other; use --ui-port"; fi
+      if grep -qx "INSTANCE_PREVIEW_PORT=$ui_port" "$(instance_file "$other")"; then fail "UI port is assigned as a preview port for $other; use --ui-port"; fi
     done < <(all_instances)
   else
     [[ -z "$ui_port" ]] || fail '--ui-port requires a browser image'
+  fi
+  if [[ -n "$preview_port" ]]; then
+    [[ -z "$ui_port" || "$ui_port" != "$preview_port" ]] || fail 'Preview port must differ from the bundled UI port'
+    if [[ "$preview_explicit" == yes && ( "$mode" == create || "$preview_port" != "${INSTANCE_PREVIEW_PORT:-}" ) ]]; then
+      python3 - "$preview_port" <<'PYPORT' || fail 'Preview port is currently in use; choose another --preview-port'
+import socket, sys
+with socket.socket() as probe:
+    try: probe.bind(('127.0.0.1', int(sys.argv[1])))
+    except OSError: raise SystemExit(1)
+PYPORT
+    fi
   fi
   if [[ ! "$variant" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]]; then
     variant="custom-$(printf '%s' "$selected" | sha256sum | cut -c 1-12)"
@@ -418,6 +476,7 @@ configure_instance() {
   policy prepare --instance "$name" --image "$variant" --preset "$network" "${args[@]}" >/dev/null || return
   INSTANCE_NAME=$name
   INSTANCE_UI_PORT=$ui_port
+  INSTANCE_PREVIEW_PORT=$preview_port
   INSTANCE_VARIANT=$variant
   INSTANCE_POLICY_VERSION=2
   INSTANCE_IMAGE=$selected
@@ -430,6 +489,7 @@ configure_instance() {
   if [[ "$QUADLET_CHANGED" == yes ]]; then systemctl --user daemon-reload || return; fi
   printf '%s instance: %s\n  Image: %s\n  Workspace: %s\n  Network: %s\n  Startup: manual\n' \
     "$([[ "$mode" == create ]] && printf Created || printf Updated)" "$name" "$selected" "$resolved" "$INSTANCE_NETWORK"
+  [[ -z "$INSTANCE_PREVIEW_PORT" ]] || show_preview_endpoint "$name"
   if [[ "$mode" == create ]]; then
     INSTANCE_CREATE_START=$start
   fi
@@ -453,6 +513,9 @@ delete_instance() {
   if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/crowsl-ui-$name.service" ]]; then
     systemctl --user disable --now "crowsl-ui-$name.service" || return
   fi
+  if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/crowsl-preview-$name.service" ]]; then
+    systemctl --user disable --now "crowsl-preview-$name.service" || return
+  fi
   podman rm --ignore -f "crowsl-$name" >/dev/null || return
   # Exact owned names only, including volumes from previously selected variants.
   # Never force volume deletion: another container may still be using one.
@@ -462,6 +525,7 @@ delete_instance() {
   # Keep the instance definition until volume deletion succeeds so failures can be retried.
   rm -f -- "$QUADLET_DIR/crowsl-$name.container" \
     "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/crowsl-ui-$name.service" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/crowsl-preview-$name.service" \
     "$STATE_DIR/network/active/$name.json" "$STATE_DIR/network/instances/$name.domains" \
     "$STATE_DIR/backups/unversioned/$name.conf" "$runtime/policies/$name.json" \
     "$STATE_DIR/upgrades/instances/$name.json" "$STATE_DIR/upgrades/running/$name" || return
@@ -469,7 +533,7 @@ delete_instance() {
   for backup in "$STATE_DIR"/upgrades/backups/*/"$name.conf"; do
     rm -f -- "$backup" || return
   done
-  rm -rf -- "$runtime/ui/$name" "$runtime/proxy/$name" || return
+  rm -rf -- "$runtime/ui/$name" "$runtime/preview/$name" "$runtime/proxy/$name" || return
   logger -t crowsl-runtime -- "crowsl delete cleared UI and proxy socket directories for instance $name under $runtime" 2>/dev/null || :
   rm -f -- "$(instance_file "$name")" || return
   systemctl --user daemon-reload || return
@@ -494,7 +558,7 @@ list_instances() {
     fi
   fi
   if [[ "$stacked" == no ]]; then
-    printf '%-14s %-24s %-10s %-12s %-20s %s\n' NAME IMAGE STATUS NETWORK WORKSPACE URL
+    printf '%-14s %-24s %-10s %-12s %-20s %-32s %s\n' NAME IMAGE STATUS NETWORK WORKSPACE 'BUNDLED UI URL' 'PREVIEW URL'
   fi
   while IFS= read -r current; do
     found=yes
@@ -508,6 +572,7 @@ list_instances() {
     [[ "$INSTANCE_WORKSPACE" == "$WORKSPACE_ROOT" ]] && relative='.'
     url='-'
     [[ -z "${INSTANCE_UI_PORT:-}" ]] || url=$(instance_ui_url "$current" "$state")
+    [[ -z "${INSTANCE_PREVIEW_PORT:-}" ]] || url="${url:+$url; }Preview: $(instance_preview_url "$current")"
     image=$(instance_image_label)
     case "$state" in
       active) shade=$green ;;
@@ -518,10 +583,14 @@ list_instances() {
     if [[ "$stacked" == yes ]]; then
       printf 'Instance %s\n  Agent image: %s\n  Service: %s%s%s\n  Network profile: %s\n  Project folder: %s\n' \
         "$current" "$image" "$shade" "${state:-unknown}" "${shade:+$reset}" "${INSTANCE_NETWORK:-offline}" "${relative:-not selected}"
-      if [[ "$url" != - ]]; then printf '  Browser URL: %s\n' "$url"; fi
+      if [[ -n "${INSTANCE_UI_PORT:-}" ]]; then printf '  Browser URL: %s\n' "$(instance_ui_url "$current" "$state")"; fi
+      [[ -z "${INSTANCE_PREVIEW_PORT:-}" ]] || printf '  Preview URL: %s\n' "$(preview_endpoint_label "$current")"
       printf '\n'
     else
-      printf '%-14s %-24s %s%-10s%s %-12s %-20s %s\n' "$current" "$image" "$shade" "${state:-inactive}" "${shade:+$reset}" "${INSTANCE_NETWORK:-offline}" "${relative:-<none>}" "$url"
+      local ui_url='-' preview_url='-'
+      [[ -z "${INSTANCE_UI_PORT:-}" ]] || ui_url=$(instance_ui_url "$current" "$state")
+      [[ -z "${INSTANCE_PREVIEW_PORT:-}" ]] || preview_url=$(preview_endpoint_label "$current")
+      printf '%-14s %-24s %s%-10s%s %-12s %-20s %-32s %s\n' "$current" "$image" "$shade" "${state:-inactive}" "${shade:+$reset}" "${INSTANCE_NETWORK:-offline}" "${relative:-<none>}" "$ui_url" "$preview_url"
     fi
   done < <(all_instances)
   if [[ "$stacked" == no ]]; then printf '\n'
@@ -538,6 +607,7 @@ status() {
     "${INSTANCE_WORKSPACE#"$WORKSPACE_ROOT"/}" "${INSTANCE_WORKSPACE:-<none>}"
   printf '  Mounted path: %s\n  Network profile: %s\n  Startup: manual\n' "${actual:-unavailable}" "${INSTANCE_NETWORK:-offline}"
   show_ui_endpoint "$name"
+  [[ -z "${INSTANCE_PREVIEW_PORT:-}" ]] || show_preview_endpoint "$name"
   if [[ -n "$actual" && "$actual" != "$INSTANCE_WORKSPACE" ]]; then
     warn 'The configured project folder differs from the running container mount.'
     printf 'Apply the configured project folder:\n  crowsl restart %s\n' "$name" >&2

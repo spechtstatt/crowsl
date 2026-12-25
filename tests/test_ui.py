@@ -16,6 +16,12 @@ import ui
 
 
 class UiTests(unittest.IsolatedAsyncioTestCase):
+    def test_preview_endpoint_is_per_instance_and_separate_from_bundled_ui(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'XDG_RUNTIME_DIR': directory}):
+            self.assertEqual(ui.endpoint('dev'), Path(directory) / 'crowsl/ui/dev/ui.sock')
+            self.assertEqual(ui.endpoint('dev', True), Path(directory) / 'crowsl/preview/dev/preview.sock')
+            self.assertNotEqual(ui.endpoint('dev'), ui.endpoint('dev', True))
+
     def test_upstream_status_reports_first_different_and_recovered_state(self):
         now = [10.0]
         output = io.StringIO()
@@ -135,6 +141,55 @@ class UiTests(unittest.IsolatedAsyncioTestCase):
                     writer.close()
                     await writer.wait_closed()
                     self.assertEqual(messages, [request])
+            finally:
+                if task:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                unix.close()
+                await unix.wait_closed()
+
+    async def test_preview_forwards_websocket_upgrade_through_its_own_loopback_listener(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'XDG_RUNTIME_DIR': directory}):
+            target = ui.endpoint('preview-websocket', True)
+            target.parent.mkdir(parents=True)
+            received = []
+            async def upstream(reader, writer):
+                received.append(await reader.readuntil(b'\r\n\r\n'))
+                writer.write(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n')
+                await writer.drain()
+                frame = await reader.readexactly(4)
+                received.append(frame)
+                writer.write(frame)
+                await writer.drain()
+                writer.close()
+                await writer.wait_closed()
+            unix = await asyncio.start_unix_server(upstream, str(target))
+            original = asyncio.start_server
+            ready = asyncio.Event()
+            host_port = []
+            async def start(callback, host, port, **kwargs):
+                self.assertEqual(host, '127.0.0.1')
+                server = await original(callback, host, port, **kwargs)
+                host_port.append(server.sockets[0].getsockname()[1])
+                ready.set()
+                return server
+            task = None
+            try:
+                with patch.object(ui.asyncio, 'start_server', side_effect=start):
+                    task = asyncio.create_task(ui.serve('preview-websocket', 0, preview=True))
+                    await asyncio.wait_for(ready.wait(), 2)
+                    reader, writer = await asyncio.open_connection('127.0.0.1', host_port[0])
+                    request = b'GET /hot-reload HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'
+                    writer.write(request)
+                    await writer.drain()
+                    self.assertIn(b'101 Switching Protocols', await reader.readuntil(b'\r\n\r\n'))
+                    frame = b'\x82\x02ok'
+                    writer.write(frame)
+                    await writer.drain()
+                    self.assertEqual(await reader.readexactly(len(frame)), frame)
+                    self.assertEqual(received, [request, frame])
+                    writer.close()
+                    await writer.wait_closed()
             finally:
                 if task:
                     task.cancel()

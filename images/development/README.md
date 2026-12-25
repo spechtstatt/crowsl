@@ -47,6 +47,27 @@ Multiple SDK versions are possible, but switching versions/symlinks is the agent
 CroWSL does not implement another version manager. Keep the environment recipe/version
 pins in the project so the installation can be reconstructed.
 
+## Browser preview
+
+CroWSL assigns each instance a stable Windows-host preview URL. Start a project web
+server inside the container on `127.0.0.1:4173` (or `localhost:4173`), for example:
+
+```bash
+npm run dev -- --host 127.0.0.1 --port 4173
+```
+
+Use the **Preview URL** printed by `crowsl create`, `crowsl configure`, `crowsl start`,
+or shown by `crowsl list`. Open it in a browser on the Windows host. The address uses
+Windows localhost and is available while the CroWSL instance runs, even before an app
+listens. CroWSL forwards only this instance's socket to container loopback port 4173;
+HTTP streaming and WebSocket upgrades pass through. The listener is bound to WSL
+loopback, containers keep `Network=none`, and the URL is not available from other
+network interfaces. This provides no authentication for other users on the Windows host.
+Choose a different host port with `crowsl create NAME --preview-port PORT` or
+`crowsl configure NAME --preview-port PORT`. Changing an active instance's port
+requires `crowsl restart NAME`; until then, CroWSL reports the current listener
+and the configured URL as pending restart.
+
 ## Network and trust
 
 Every online preset includes `config/network/common.domains`: standard installer,

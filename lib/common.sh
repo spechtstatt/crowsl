@@ -32,7 +32,8 @@ Instances:
   list                       List configured instances
   create [NAME]              Create an instance
     [--image VARIANT] [--profile PROFILE] [--workspace PATH] [--ui-port PORT]
-    [--start|--no-start]    Start after creation, or suppress the question
+    [--preview-port PORT] [--start|--no-start]
+                             Set a Windows-host preview port (default: automatic)
   configure [NAME]           Change instance settings
   start [NAME|--all]         Start one or all instances
   stop [NAME|--all]          Stop one or all instances

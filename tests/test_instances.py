@@ -2,6 +2,7 @@
 import os
 import shlex
 import socket
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,6 +30,7 @@ DEFAULT_IMAGE=localhost/crowsl-pi:test
 mkdir -p "$INSTANCE_DIR" "$QUADLET_DIR" "$WORKSPACE_ROOT" "$HOME/ca"
 printf trust > "$HOME/ca/ca-certificates.crt"
 for module in common workspace proxy network_changes instances images certificates ui startup; do source "$KIT_DIR/lib/$module.sh"; done
+image_supports_preview() {{ return 0; }}
 ca_directory() {{ echo "$HOME/ca"; }}
 resolve_workspace() {{ echo "$WORKSPACE_ROOT"; }}
 systemctl() {{ return 0; }}
@@ -68,8 +70,9 @@ list_instances
 """.replace('IMAGE_ID', shlex.quote(image)))
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[0].split(), ['NAME', 'IMAGE', 'STATUS', 'NETWORK', 'WORKSPACE', 'URL'])
-        self.assertEqual(lines[1], f"{'dev':<14} {image[:19]:<24} {'active':<10} {'codex':<12} {'Project A':<20} -")
+        self.assertEqual(lines[0].split(), ['NAME', 'IMAGE', 'STATUS', 'NETWORK', 'WORKSPACE', 'BUNDLED', 'UI', 'URL', 'PREVIEW', 'URL'])
+        self.assertIn('Project A', lines[1])
+        self.assertTrue(lines[1].endswith(' -'))
         self.assertTrue(result.stdout.endswith('\n\n'))
 
     def test_list_uses_saved_variant_and_configured_host_url(self):
@@ -209,6 +212,7 @@ first=$INSTANCE_UI_PORT
 configure_instance create beta --image {variant} --workspace . --profile offline
 load_instance beta
 [[ "$INSTANCE_UI_PORT" != "$first" ]]
+[[ -n "$INSTANCE_PREVIEW_PORT" ]]
 # Reconfiguration preserves the saved URL without running allocation again.
 select_ui_port() {{ echo unexpected-selection >&2; return 1; }}
 configure_instance configure beta --workspace .
@@ -226,6 +230,114 @@ configure_instance configure beta --workspace .
                     f'INSTANCE_UI_PORT={port + 1}\n'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreaterEqual(int(result.stdout), port + 2)
+
+    def test_preview_port_skips_existing_assignments_and_listener(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            result = self.run_shell(f'select_preview_port alpha {port}', {
+                'config/crowsl/containers/stopped.conf':
+                    f'INSTANCE_PREVIEW_PORT={port + 1}\nINSTANCE_UI_PORT={port + 2}\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(int(result.stdout), {port, port + 1, port + 2})
+
+    def test_active_preview_reports_running_port_and_pending_configured_port(self):
+        script = ROOT / 'network' / 'ui.py'
+        process = subprocess.Popen([sys.executable, str(script),
+                                    '--instance', 'alpha', '--port', '0', '--preview'])
+        try:
+            result = self.run_shell(f'''
+systemctl() {{
+  if [[ "$1" == show ]]; then printf '%s\\n' {process.pid}; return 0; fi
+  if [[ "$1" == is-active ]]; then return 0; fi
+  return 0
+}}
+podman() {{ printf 'sha256:%s\\n' {'a' * 64}; }}
+image_supports_preview() {{ [[ "$1" == sha256:{'a' * 64} ]]; }}
+INSTANCE_IMAGE=sha256:{'b' * 64}
+INSTANCE_PREVIEW_PORT=4174
+show_preview_endpoint alpha
+''', {'config/crowsl/containers/alpha.conf':
+      f'INSTANCE_IMAGE=sha256:{"b" * 64}\nINSTANCE_PREVIEW_PORT=4174\n'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Preview URL: http://127.0.0.1:0 (current listener; configured http://127.0.0.1:4174 pending restart)', result.stdout)
+        finally:
+            process.terminate()
+            process.wait(timeout=3)
+
+    def test_inactive_preview_reports_configured_url_as_not_yet_available(self):
+        result = self.run_shell('''
+systemctl() {{ return 1; }}
+INSTANCE_IMAGE=sha256:123
+INSTANCE_PREVIEW_PORT=4174
+show_preview_endpoint alpha
+''', {'config/crowsl/containers/alpha.conf':
+      f'INSTANCE_IMAGE=sha256:{"a" * 64}\nINSTANCE_PREVIEW_PORT=4174\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Preview URL: http://127.0.0.1:4174 (available when the instance runs)', result.stdout)
+
+    def test_active_instance_does_not_claim_missing_preview_listener_is_available(self):
+        result = self.run_shell('''
+systemctl() {{ [[ "$1" == is-active && "$2" == crowsl-alpha.service ]]; }}
+INSTANCE_IMAGE=sha256:123
+INSTANCE_PREVIEW_PORT=4174
+show_preview_endpoint alpha
+''', {'config/crowsl/containers/alpha.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_PREVIEW_PORT=4174\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Preview URL: http://127.0.0.1:4174 (preview listener is not active)', result.stdout)
+
+    def test_fast_overview_does_not_probe_preview_services(self):
+        result = self.run_shell('''
+systemctl() {{ echo unexpected-systemctl >&2; return 1; }}
+podman() {{ echo unexpected-podman >&2; return 1; }}
+CROWSL_FAST_OVERVIEW=1
+INSTANCE_PREVIEW_PORT=4174
+show_preview_endpoint alpha
+''', {'config/crowsl/containers/alpha.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_PREVIEW_PORT=4174\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('unexpected-', result.stderr)
+        self.assertIn('Preview URL: http://127.0.0.1:4174 (not checked)', result.stdout)
+
+    def test_explicit_preview_port_rejects_live_listener(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            result = self.run_shell(f'''
+podman() {{ printf '%s\\n' {'a' * 64}; }}
+policy() {{ :; }}
+write_quadlet() {{ :; }}
+configure_instance create alpha --image pi --workspace . --profile offline --preview-port {port}
+''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Preview port is currently in use', result.stderr)
+
+    def test_explicit_ui_port_rejects_other_instance_preview_port(self):
+        result = self.run_shell(f'''
+podman() {{ printf '%s\\n' {'a' * 64}; }}
+policy() {{ :; }}
+write_quadlet() {{ :; }}
+configure_instance create alpha --image pi-web --workspace . --profile offline --ui-port 18732 --preview-port 4174
+''', {
+            'config/crowsl/containers/other.conf': 'INSTANCE_PREVIEW_PORT=18732\n'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('UI port is assigned as a preview port for other', result.stderr)
+
+    def test_configuring_legacy_instance_does_not_add_preview_implicitly(self):
+        result = self.run_shell('''
+podman() { :; }
+policy() { :; }
+write_quadlet() { QUADLET_CHANGED=no; }
+configure_instance configure old --workspace .
+load_instance old
+[[ -z "$INSTANCE_PREVIEW_PORT" ]]
+''', {'config/crowsl/containers/old.conf':
+      'INSTANCE_IMAGE=sha256:' + 'a' * 64 + '\nINSTANCE_VARIANT=pi\n'
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'})
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_automatic_ui_port_prefers_default_and_reports_exhaustion(self):
         with socket.socket() as probe:
@@ -395,6 +507,24 @@ cat "$QUADLET_DIR/crowsl-web.container" "$HOME/config/systemd/user/crowsl-ui-web
                         self.assertIn('TimeoutStartSec=180', unit)
                         self.assertNotIn('TimeoutStartSec=600', unit)
 
+    def test_preview_quadlet_uses_only_own_socket_and_fixed_loopback_upstream(self):
+        result = self.run_shell('''
+INSTANCE_NAME=alpha INSTANCE_IMAGE=sha256:456 INSTANCE_WORKSPACE="$WORKSPACE_ROOT"
+INSTANCE_PORTS='' INSTANCE_VOLUMES='' INSTANCE_AUTOSTART=no INSTANCE_NETWORK=offline
+INSTANCE_VARIANT=pi INSTANCE_POLICY_VERSION=2 INSTANCE_UI_PORT='' INSTANCE_PREVIEW_PORT=4173
+save_instance
+write_quadlet alpha
+cat "$QUADLET_DIR/crowsl-alpha.container" "$HOME/config/systemd/user/crowsl-preview-alpha.service"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('/crowsl/preview/alpha:/run/crowsl-preview:rw', result.stdout)
+        self.assertIn('CROWSL_PREVIEW_ENABLED=1', result.stdout)
+        self.assertIn('PartOf=crowsl-alpha.service', result.stdout)
+        self.assertIn('crowsl-preview-alpha.service', result.stdout)
+        self.assertIn('Network=none', result.stdout)
+        self.assertNotIn('PublishPort=', result.stdout)
+        self.assertIn('--preview', result.stdout)
+
     def test_sdk_volume_is_instance_scoped_and_jvm_proxy_is_online_only(self):
         for variant in ('pi', 'pi-web', 'paperclip'):
             for network in ('offline', 'openai'):
@@ -559,11 +689,23 @@ service_action start web
 cat "$HOME/calls"
 ''', {'config/crowsl/containers/web.conf':
       'INSTANCE_IMAGE=sha256:123\nINSTANCE_WORKSPACE=/workspace\nINSTANCE_NETWORK=offline\n'
-      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi-web\nINSTANCE_UI_PORT=8732\n'})
+      'INSTANCE_POLICY_VERSION=2\nINSTANCE_VARIANT=pi-web\nINSTANCE_UI_PORT=8732\nINSTANCE_PREVIEW_PORT=4174\n'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Pi WebUI URL: http://127.0.0.1:8732', result.stdout)
+        self.assertIn('Preview URL: http://127.0.0.1:4174', result.stdout)
         self.assertIn('--user start crowsl-web.service', result.stdout)
         self.assertNotIn('--user enable', result.stdout)
+
+    def test_preview_url_is_printed_when_agent_setup_needs_sign_in(self):
+        result = self.run_shell('''
+ensure_agent_setup() { return 1; }
+finish_instance_start dev
+''', {'config/crowsl/containers/dev.conf':
+      'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=pi\nINSTANCE_WORKSPACE=/workspace\n'
+      'INSTANCE_NETWORK=offline\nINSTANCE_POLICY_VERSION=2\nINSTANCE_PREVIEW_PORT=4174\n'})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Preview URL: http://127.0.0.1:4174', result.stdout)
+        self.assertNotIn('Pi Terminal is ready.', result.stdout)
 
     def test_start_feedback_for_each_image_and_repeated_start(self):
         for variant, label, port in (('pi', 'Pi Terminal', ''), ('pi-web', 'Pi WebUI', '8732'),
@@ -580,7 +722,7 @@ service_action start dev
 service_action start dev
 ''', {'config/crowsl/containers/dev.conf':
                        f'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT={variant}\n'
-                       f'INSTANCE_UI_PORT={port}\nINSTANCE_NETWORK=offline\n'
+                       f'INSTANCE_UI_PORT={port}\nINSTANCE_PREVIEW_PORT=4174\nINSTANCE_NETWORK=offline\n'
                        'INSTANCE_POLICY_VERSION=2\nINSTANCE_WORKSPACE=/workspace\n'})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr.count('Starting instance dev ...'), 1)
@@ -588,6 +730,7 @@ service_action start dev
                 self.assertEqual(result.stderr.count(f'Waiting for {label}.'), 2)
                 self.assertEqual(result.stdout.count(f'{label} is ready.'), 2)
                 self.assertEqual(' URL: ' in result.stdout, bool(port))
+                self.assertEqual(result.stdout.count('Preview URL: http://127.0.0.1:4174'), 2)
                 self.assertNotIn('doctor', result.stdout)
 
     def test_timeout_failure_and_interrupted_feedback(self):
