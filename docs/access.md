@@ -1,8 +1,8 @@
 # External Git access
 
-CroWSL's per-instance access broker is **experimental**. A public GitHub fetch has been
-exercised from a disposable CroWSL Pi instance using its rebuilt image client. Authenticated
-push and fetch and Gitea still need end-to-end validation. Review the limits below before use.
+CroWSL's per-instance access broker is **experimental**. Public GitHub fetch and authenticated
+private GitHub fetch/push have been exercised from disposable CroWSL Pi instances using rebuilt
+image clients. Gitea still needs end-to-end validation. Review the limits below before use.
 
 The design is opt-in and separate from the instance's network profile. Access is disabled
 until you explicitly save and apply grants. Ordinary starts and upgrades do not add grants.
@@ -113,7 +113,10 @@ crowsl access credential remove origin
 ```
 
 The list command prints target names only. Credentials are bound to the exact configured
-URL. Authentication against private repositories still needs end-to-end validation.
+URL. Authenticated private GitHub fetch/push was verified on 2026-12-25 in the disposable
+`crowsl-git-poc-296fd415` distro at host source commit `4214af6`, using a uniquely tagged
+derived Pi image and an exact temporary branch that was removed after verification. This does
+not validate provider login or other repository hosts.
 
 ## Git client behavior and limits
 
