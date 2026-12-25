@@ -28,6 +28,7 @@ INSTANCE_VARIANT=paperclip
 INSTANCE_IMAGE=test
 instance_app_label() {{ echo Paperclip; }}
 show_ui_endpoint() {{ echo URL; }}
+show_preview_endpoint() {{ :; }}
 wait_instance_ready() {{ echo WAIT; }}
 prepare_paperclip() {{ echo PREPARE; }}
 ''' + body

@@ -45,9 +45,24 @@ prepare_image() {
           confirm_action "Build the $variant image now?" yes || return
           image_build "$variant" || return
         fi
+      elif ! image_supports_preview "$tag"; then
+          if [[ "${ASSUME_YES:-no}" == yes ]] ||
+             [[ "${NON_INTERACTIVE:-no}" != yes && -t 0 && -t 2 ]]; then
+            notice "The $variant image does not include the current preview relay."
+            confirm_action "Rebuild the $variant image now?" yes || return
+            image_build "$variant" reconcile || return
+          else
+            fail "The $variant image needs the preview relay. Run 'crowsl image build --image $variant' before creating an instance."
+          fi
       fi ;;
   esac
   validate_image "$variant"
+}
+
+image_supports_preview() {
+  local label
+  label=$(podman image inspect --format '{{ index .Labels "io.crowsl.preview" }}' "$1" 2>/dev/null) || return 1
+  [[ "$label" == socket-v1 ]]
 }
 
 image_variant() {

@@ -64,13 +64,40 @@ variant locally also prepares its Pi base.
 `crowsl create` selects a local UI port automatically, without an extra prompt.
 It starts at `8732` for Pi WebUI or `3100` for Paperclip and uses the next available
 port, skipping ports assigned to other instances (even stopped ones) and ports
-currently occupied on the WSL host. Reconfiguring an instance keeps its saved port.
+currently occupied on the WSL host. It also skips ports assigned to development
+previews. Reconfiguring an instance keeps its saved port.
 
 Use `--ui-port PORT` with `crowsl create` or `crowsl configure` only when you want a
 specific port. An explicit port already assigned to another instance is rejected,
 not silently replaced. Run `crowsl list` to see each instance's browser URL.
 Port selection is a point-in-time check, not a reservation against unrelated
 applications binding the port later or a check of Windows-side port availability.
+
+## Development preview ports
+
+Each new instance also receives a distinct, stable Windows-host preview URL,
+separate from any bundled browser UI URL. `crowsl list`, instance configuration,
+and `crowsl start` show it as **Preview URL**. Run a development server bound to
+`127.0.0.1:4173` inside the instance, then open the printed URL in a browser on
+the Windows host. CroWSL forwards that instance's socket only to container loopback
+port 4173; HTTP upgrades used by hot reload pass through. The URL uses Windows
+localhost, is local to that host, and is available while the instance runs even
+when no app is listening.
+
+Choose a different host port with `--preview-port PORT` on `crowsl create` or
+`crowsl configure`. The override must be unused and cannot match a saved UI or
+preview port, including stopped instances. Port availability is checked on the
+WSL host at configuration time; Windows-side conflicts are not checked. Configuring
+an older instance does not add a preview unless `--preview-port` is supplied.
+Changing a configured preview port requires an explicit instance restart to apply
+the updated container mount and host listener. While a listener is active, status,
+list, and start output show its applied port and identify a changed configured port
+as pending restart. New bundled-image creation asks to
+rebuild a stale image when its preview relay is missing. Existing instances keep
+their pinned image; after rebuilding, explicitly configure the instance with
+`--image VARIANT` to move it to the new image before enabling preview. Custom images
+must include the CroWSL preview relay contract; otherwise the URL is shown as
+configured but the listener has no upstream.
 
 ## Bundled image cache
 

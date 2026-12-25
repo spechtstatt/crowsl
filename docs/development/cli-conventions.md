@@ -13,7 +13,8 @@ accessibility, and CroWSL terminology across Bash and PowerShell.
   instances, plain `doctor` checks the installation and points to `crow`.
 - Make optional technical settings automatic when a safe choice is available; do not make users
   recover from collisions with defaults. Browser instance creation selects an available local UI port
-  without prompting; `--ui-port` is an explicit override. Preserve saved ports on reconfiguration.
+  without prompting; `--ui-port` is an explicit override. Every new instance also selects a stable,
+  available preview port; `--preview-port` overrides it. Preserve saved ports on reconfiguration.
 - Keep `install --source DIR` and template cleanup under Advanced help. Installation copies local application
   files; it is not onboarding or an online updater. Do not maintain redundant `init`/`doctor check` aliases.
 - Global confirmation never guesses required names/paths or implicitly starts a new agent. Scripts need `--start`.

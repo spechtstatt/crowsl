@@ -9,6 +9,7 @@ wait_instance_ready() {
 
 finish_instance_start() {
   local name=$1 label result=0 availability='available while running'
+  show_preview_endpoint "$name"
   # An explicit shell request must be able to repair login even if the UI is down.
   [[ "${CROWSL_OPENING_SHELL:-no}" != yes ]] || return 0
   case "${INSTANCE_VARIANT:-$(image_variant "$INSTANCE_IMAGE")}" in

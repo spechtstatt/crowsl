@@ -57,3 +57,4 @@ USER node
 WORKDIR /workspace
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 CMD ["sleep", "infinity"]
+LABEL io.crowsl.preview="socket-v1"

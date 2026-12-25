@@ -33,8 +33,9 @@ adding another bundled variant requires changes to CroWSL as well as an image re
   trust mount. Verify that the application and its Pi adapter actually honor proxy and CA settings.
 - For a browser app, bind the application to container loopback and use the per-instance fixed-socket
   bridge and WSL loopback forwarding. Do not publish container ports or expose a remote listener.
-  Extend the existing explicitly allowed internal ports and routing where necessary; the current
-  supervisor accepts only the existing browser ports. Local browser access is not authentication.
+  Each instance also gets a separate preview socket forwarded only to container loopback port 4173.
+  HTTP upgrade traffic must pass through unchanged. Declare `io.crowsl.preview=socket-v1` only
+  when the image entrypoint starts and supervises the preview relay. Local browser access is not authentication.
 - Start manually, preserve user state and image pinning, and follow the upgrade and explicit network
   authorization policies. Do not delete volumes or silently recreate existing instances. Pin and
   document upstream versions, sources, licenses and build inputs; distinguish pinned inputs from a
