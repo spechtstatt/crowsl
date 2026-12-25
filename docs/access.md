@@ -93,6 +93,11 @@ The files contain the username and token as private local JSON files, with user-
 and directory permissions. They are not encrypted by CroWSL. Do not place tokens in a URL,
 shell command history or shared workspace.
 
+Each operation's isolated worker can read its temporary credential file. The relay restricts
+the destination host, but cannot inspect encrypted repository paths. A compromised worker
+could therefore use the credential for other repositories allowed by that credential on the
+same host. Use a provider token scoped to only the repositories and permissions needed.
+
 Credentials are shared by target name across instances. Deleting an instance removes its
 access grants but keeps shared credentials; remove a credential explicitly when no longer needed.
 
