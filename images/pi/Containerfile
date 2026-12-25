@@ -3,7 +3,7 @@ ARG PI_VERSION=1.5.2
 ARG UV_VERSION=0.13.9
 ARG USER_UID=1000
 ARG USER_GID=1000
-LABEL io.crowsl.managed="true" io.crowsl.variant="pi" io.crowsl.workspace-alias="2" io.crowsl.preview="socket-v1" org.opencontainers.image.version="1.5.2"
+LABEL io.crowsl.managed="true" io.crowsl.variant="pi" io.crowsl.workspace-alias="2" org.opencontainers.image.version="1.5.2"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl socat util-linux fd-find ripgrep tini \
     build-essential clang cmake ninja-build gdb pkg-config python3 python3-dev python3-venv \
     libssl-dev libffi-dev zlib1g-dev libbz2-dev liblzma-dev libreadline-dev libsqlite3-dev \
@@ -50,3 +50,4 @@ USER node
 WORKDIR /workspace
 ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
 CMD ["sleep", "infinity"]
+LABEL io.crowsl.preview="socket-v1"
