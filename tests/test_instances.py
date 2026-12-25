@@ -33,7 +33,12 @@ for module in common workspace proxy network_changes instances images certificat
 image_supports_preview() {{ return 0; }}
 ca_directory() {{ echo "$HOME/ca"; }}
 resolve_workspace() {{ echo "$WORKSPACE_ROOT"; }}
-systemctl() {{ if [[ "$*" == *'is-active'* ]]; then echo "${{SERVICE_STATE:-active}}"; else return 0; fi; }}
+systemctl() {{
+  if [[ "$*" == *'is-active'* ]]; then
+    [[ "$*" == *'--quiet'* ]] || echo "${{SERVICE_STATE:-active}}"
+  fi
+  return 0
+}}
 wait_instance_ready() {{ return 0; }}
 ensure_agent_setup() {{ return 0; }}
 prepare_paperclip() {{ return 0; }}
@@ -305,8 +310,8 @@ configure_instance configure beta --workspace .
         try:
             result = self.run_shell(f'''
 systemctl() {{
-  if [[ "$1" == show ]]; then printf '%s\\n' {process.pid}; return 0; fi
-  if [[ "$1" == is-active ]]; then return 0; fi
+  if [[ "$*" == *show* ]]; then printf '%s\\n' {process.pid}; return 0; fi
+  if [[ "$*" == *is-active* ]]; then return 0; fi
   return 0
 }}
 podman() {{ printf 'sha256:%s\\n' {'a' * 64}; }}
@@ -324,7 +329,7 @@ show_preview_endpoint alpha
 
     def test_inactive_preview_reports_configured_url_as_not_yet_available(self):
         result = self.run_shell('''
-systemctl() {{ return 1; }}
+systemctl() { return 1; }
 INSTANCE_IMAGE=sha256:123
 INSTANCE_PREVIEW_PORT=4174
 show_preview_endpoint alpha
@@ -335,7 +340,7 @@ show_preview_endpoint alpha
 
     def test_active_instance_does_not_claim_missing_preview_listener_is_available(self):
         result = self.run_shell('''
-systemctl() {{ [[ "$1" == is-active && "$2" == crowsl-alpha.service ]]; }}
+systemctl() { [[ "$*" == *crowsl-alpha.service ]]; }
 INSTANCE_IMAGE=sha256:123
 INSTANCE_PREVIEW_PORT=4174
 show_preview_endpoint alpha
@@ -346,8 +351,8 @@ show_preview_endpoint alpha
 
     def test_fast_overview_does_not_probe_preview_services(self):
         result = self.run_shell('''
-systemctl() {{ echo unexpected-systemctl >&2; return 1; }}
-podman() {{ echo unexpected-podman >&2; return 1; }}
+systemctl() { echo unexpected-systemctl >&2; return 1; }
+podman() { echo unexpected-podman >&2; return 1; }
 CROWSL_FAST_OVERVIEW=1
 INSTANCE_PREVIEW_PORT=4174
 show_preview_endpoint alpha
