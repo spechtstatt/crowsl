@@ -8,58 +8,46 @@ as any other change. Coding assistants should also read [AGENTS.md](AGENTS.md).
 
 ## Branch and issue workflow
 
-Create or identify a GitHub issue before implementing changes to the CroWSL
-application. Documentation, assets, and similar non-application changes may
-proceed without an issue. Changes that also affect application behavior still
-require one.
+CroWSL changes flow through an open GitHub milestone. Do not start implementation
+until its issue is assigned to an open milestone. An issue may be investigated
+without an integration branch only when the work will not produce changes for the
+repository; any resulting repository change must enter the milestone workflow.
 
-**Investigation-only issues:** Issues may track research, design, feasibility studies or
-proofs of concept without being assigned to a milestone. Define the expected outcome and
-record findings, evidence and limitations in the issue or another agreed location. When no
-repository changes are intended for integration, no branch, commit, pull request or merge is
-required. Preserve any experimental or uncommitted work. If the investigation results in
-changes intended for the repository, follow the applicable issue-based or milestone-based
-workflow. Track subsequent application changes in an issue before implementation.
+### Issue-backed changes
 
-Choose the workflow based on the requested scope. Use issue-based work for an
-individual issue unless milestone-based work is requested. Use milestone-based
-work when working through a milestone. For an exempt change without an issue,
-use a descriptive branch and pull request, or the existing milestone branch
-when working through that milestone. Ask if the intended scope is unclear.
+1. Assign the issue to the open milestone that will receive the work. Create or
+   reuse `milestones/<milestone-name>` from `main`, and create a dedicated worktree
+   with an `issue-<number>-<short-title>` branch based on that milestone branch.
+2. Implement, review and verify the change on the issue branch. Commit and push it,
+   then open a pull request targeting the same milestone branch. Include the issue
+   number, a short description, verification results and limitations. Do not use a
+   closing keyword in this pull request; the issue remains open through the milestone.
+3. Merge only after required checks and approvals pass. After the merge reaches the
+   milestone branch, apply the `in milestone branch` label. Keep the issue open until
+   the milestone reaches `main`; remove the label if the work is reverted or deferred.
+4. After the pull request is merged, delete its remote and local issue branch and
+   remove its associated worktree. First verify the worktree is clean and contains
+   no unrelated work. Never force-remove a worktree or discard changes to complete
+   cleanup; report any branch or worktree that must be preserved.
 
-### Issue-based work
+### Issue-less config, documentation and asset changes
 
-1. Create a branch from `main` named `issue-<number>-<short-title>`.
-2. Implement, review and verify the change. Commit and push the branch.
-3. Open a pull request to `main`. Include the issue number and a short description
-   in the title, a closing reference such as `Closes #123` in the description,
-   and the verification results and any limitations.
-4. Once the push and PR creation succeed, remove the worktree if it is clean and
-   contains no other work that must be preserved.
+Small changes limited to configuration, Markdown documentation or assets may omit
+an issue only when they are scoped to the upcoming open milestone. Create a
+descriptive branch and worktree from that milestone branch, then open a pull
+request to the milestone branch with the rationale and verification results.
+Changes that affect application behavior or cross into other areas require an
+issue assigned to the milestone and an issue branch.
 
-### Milestone-based work
+### Completing a milestone
 
-1. Reuse the existing branch for the milestone. If none exists, create
-   `milestones/<milestone-name>` from `main`. Work in a dedicated worktree.
-2. Implement each issue directly on the milestone branch. Review and verify each
-   change, create a descriptive commit, and push the branch after completing it.
-3. If an issue would benefit from separate review or parallel development, create
-   an issue branch from the milestone branch and open a PR targeting the milestone
-   branch. Merge it only after required checks and approvals pass.
-4. Once an issue's changes are merged and pushed to the milestone branch, add the
-   `in milestone branch` label. Keep the issue open until its changes reach `main`.
-   Remove the label if the changes are reverted or the issue is deferred. If the
-   label cannot be applied, report that limitation.
-5. When the intended issues are completed or explicitly deferred, verify the
-   combined milestone branch and open a PR to `main`. Name the PR after the
-   milestone, link to the milestone page, and include a closing reference for each
-   completed issue, such as `Closes #123`. Report verification results and limits.
-6. After the PR is created, remove the worktree if it is clean and contains no
-   other work that must be preserved.
-
-Do not merge a PR into `main` without explicit authorization. If required checks
-fail, approvals are missing, or a decision is needed, leave the PR open and
-describe what remains.
+When its planned issues are complete or explicitly deferred, verify the combined
+milestone branch and open one pull request to `main`. Name the pull request after
+the milestone, link to its milestone page, include a closing reference for each
+completed issue, and report verification results and limitations. Issues close
+when this pull request reaches `main`. Do not merge a pull request into `main`
+without explicit authorization. If checks fail, approvals are missing, or a
+decision is needed, leave it open and describe what remains.
 
 ## Development workflow
 
