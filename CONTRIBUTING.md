@@ -22,7 +22,8 @@ repository; any resulting repository change must enter the milestone workflow.
    then open a pull request targeting the same milestone branch. Include the issue
    number, a short description, verification results and limitations. Do not use a
    closing keyword in this pull request; the issue remains open through the milestone.
-3. Merge only after required checks and approvals pass. After the merge reaches the
+3. When the issue work is complete and required checks and approvals pass, the agent
+   merges the pull request into the milestone branch. After the merge reaches the
    milestone branch, apply the `in milestone branch` label. Keep the issue open until
    the milestone reaches `main`; remove the label if the work is reverted or deferred.
 4. After the pull request is merged, delete its remote and local issue branch and
