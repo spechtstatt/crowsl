@@ -303,7 +303,7 @@ try {
   if ($trustCheck -eq 2) {
     Send-WindowsCAs "$stage/candidates"
   } elseif ($trustCheck -ne 0) {
-    throw 'Initial HTTPS checks failed for a non-trust reason; see diagnostics above.'
+    throw 'Initial HTTPS reachability checks failed; see probe results and guidance above.'
   }
 
   if (-not $RepairCertificates) {

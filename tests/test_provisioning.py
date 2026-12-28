@@ -138,6 +138,56 @@ class CertificateTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 0)
         self.assertEqual(json.loads(output.getvalue()), event)
 
+    def test_check_only_summarizes_all_unreachable_endpoints(self):
+        events = [
+            {'category': 'timeout', 'http_status': '000', 'url': 'https://one/', 'curl_exit': 28, 'detail': ''},
+            {'category': 'connect', 'http_status': '000', 'url': 'https://two/', 'curl_exit': 7, 'detail': ''},
+            {'category': 'dns', 'http_status': '000', 'url': 'https://three/', 'curl_exit': 6, 'detail': ''},
+        ]
+        output = io.StringIO()
+        with patch('sys.argv', ['certificates.py', '--check-only', '--url', 'https://one/',
+                                '--url', 'https://two/', '--url', 'https://three/']), \
+             patch.object(ca, 'probe', side_effect=events), redirect_stdout(output):
+            with self.assertRaises(SystemExit) as result:
+                ca.main()
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn('HTTPS reachability: 0 of 3 configured endpoints reachable; 3 failed.', output.getvalue())
+        self.assertIn('Check this WSL distribution\'s', output.getvalue())
+        self.assertIn('network connection and any host firewall or proxy settings', output.getvalue())
+        self.assertIn('These probes check HTTPS reachability only', output.getvalue())
+
+    def test_check_only_suggests_retry_for_partial_endpoint_failure(self):
+        events = [
+            {'category': 'ok', 'http_status': '200', 'url': 'https://one/', 'curl_exit': 0, 'detail': ''},
+            {'category': 'http', 'http_status': '404', 'url': 'https://two/', 'curl_exit': 0, 'detail': ''},
+            {'category': 'timeout', 'http_status': '000', 'url': 'https://three/', 'curl_exit': 28, 'detail': ''},
+        ]
+        output = io.StringIO()
+        with patch('sys.argv', ['certificates.py', '--check-only', '--url', 'https://one/',
+                                '--url', 'https://two/', '--url', 'https://three/']), \
+             patch.object(ca, 'probe', side_effect=events), redirect_stdout(output):
+            with self.assertRaises(SystemExit) as result:
+                ca.main()
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn('HTTPS reachability: 2 of 3 configured endpoints reachable; 1 failed.', output.getvalue())
+        self.assertIn('wait briefly and retry', output.getvalue())
+        self.assertIn('Connectivity only; not a provider sign-in check.', output.getvalue())
+
+    def test_check_only_keeps_mixed_tls_and_network_failures_distinct(self):
+        events = [
+            {'category': 'tls', 'http_status': '000', 'url': 'https://one/', 'curl_exit': 60, 'detail': ''},
+            {'category': 'timeout', 'http_status': '000', 'url': 'https://two/', 'curl_exit': 28, 'detail': ''},
+        ]
+        output = io.StringIO()
+        with patch('sys.argv', ['certificates.py', '--check-only', '--url', 'https://one/',
+                                '--url', 'https://two/']), \
+             patch.object(ca, 'probe', side_effect=events), redirect_stdout(output):
+            with self.assertRaises(SystemExit) as result:
+                ca.main()
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn('TLS/certificate failures are listed separately', output.getvalue())
+        self.assertIn('will not fix the other connection failures', output.getvalue())
+
     def test_trust_messages_and_json_events(self):
         events = [
             ({'system_trust_changed': False, 'installed_fingerprints': []}, 'no changes needed'),

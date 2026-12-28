@@ -78,6 +78,37 @@ def report(event, json_output=False):
     print(message, flush=True)
 
 
+def report_check_summary(results, json_output=False):
+    """Explain failed reachability probes without changing their exit semantics."""
+    if json_output:
+        return
+    reachable = sum(item['category'] in ('ok', 'http') for item in results)
+    failed = len(results) - reachable
+    if not failed:
+        return
+
+    print(f'HTTPS reachability: {reachable} of {len(results)} configured endpoints reachable; {failed} failed.')
+    print('These probes check HTTPS reachability only; they do not verify provider')
+    print('sign-in or authentication.')
+
+    non_tls_failures = [item for item in results
+                        if item['category'] not in ('ok', 'http', 'tls')]
+    tls_failures = [item for item in results if item['category'] == 'tls']
+    if non_tls_failures:
+        if reachable == 0:
+            print('No configured endpoint was reachable. Check this WSL distribution\'s')
+            print('network connection and any host firewall or proxy settings, then retry.')
+        else:
+            print('Some endpoints were reachable and others failed. A failure may be')
+            print('temporary or endpoint-specific; wait briefly and retry.')
+        if tls_failures:
+            print('TLS/certificate failures are listed separately. Certificate repair')
+            print('will not fix the other connection failures.')
+    else:
+        print('Failed endpoints report TLS/certificate verification errors. This is a')
+        print('trust issue; Windows CA repair may help with a corporate TLS proxy.')
+
+
 def certificate(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError('candidate must be a regular DER certificate: ' + str(path))
@@ -234,6 +265,7 @@ def main():
         results = [probe(url) for url in args.url]
         for result in results:
             report(result, args.json_output)
+        report_check_summary(results, args.json_output)
         if any(item['category'] not in ('ok', 'http', 'tls') for item in results):
             raise SystemExit(1)
         raise SystemExit(2 if any(item['category'] == 'tls' for item in results) else 0)

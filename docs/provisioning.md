@@ -121,6 +121,11 @@ restart WSL, or rebuild images. The bundle directory is mounted read-only, so at
 Applications that cache trust may need a restart.
 
 Installer HTTPS checks print readable per-URL results and a certificate-trust summary.
+When a non-certificate failure occurs, they summarize how many configured endpoints
+were reachable. If none were reachable, check this WSL distribution's network and
+host firewall or proxy settings. If only some failed, the endpoint-specific problem
+may be temporary; wait briefly and retry. These probes test HTTPS reachability, not
+provider sign-in or authentication.
 For scripted diagnostics, `provisioning/certificates.py --json` emits JSON lines;
 `--check-only` keeps the same exit codes (0: reachable, 1: non-trust failure, 2: TLS failure).
 
