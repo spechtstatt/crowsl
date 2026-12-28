@@ -76,7 +76,6 @@ Advanced network profiles:
                              Inspect network profiles and their rule files
 
 External access (opt-in):
-  access setup               Build and verify the isolated Git worker image
   access configure NAME [--target NAME --url HTTPS_URL --branch BRANCH]
       [--fetch|--no-fetch] [--push|--no-push]
                              Save exact Git grants; does not activate them

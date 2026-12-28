@@ -10,10 +10,8 @@ import access_protocol as protocol
 
 class AccessProtocolTests(unittest.TestCase):
     def request(self, **updates):
-        value = {'version': 1, 'id': 'req-1', 'operation': 'git.fetch',
+        value = {'version': 2, 'id': 'req-1', 'operation': 'git.fetch',
                  'target': 'origin', 'ref': 'refs/heads/main', 'payload_bytes': 0}
-        if updates.get('operation') == 'git.push':
-            value['payload_bytes'] = 1
         value.update(updates)
         return (json.dumps(value, separators=(',', ':')) + '\n').encode()
 
@@ -30,13 +28,12 @@ class AccessProtocolTests(unittest.TestCase):
                     self.request(extra='no'),
                     self.request(path='/tmp/agent.bundle'),
                     self.request(expected_old_oid='b' * 40),
-                    self.request(operation='git.push', payload_bytes=0),
                     self.request(operation='git.fetch', payload_bytes=1)):
             with self.subTest(raw=raw), self.assertRaises(protocol.ProtocolError):
                 protocol.parse_request_line(raw)
 
     def test_rejects_invalid_version_and_operation(self):
-        for updates in ({'version': True}, {'version': 2}, {'operation': 'git.clone'}):
+        for updates in ({'version': True}, {'version': 3}, {'operation': 'git.clone'}):
             with self.subTest(updates=updates), self.assertRaises(protocol.ProtocolError):
                 protocol.parse_request_line(self.request(**updates))
 
@@ -73,10 +70,10 @@ class AccessProtocolTests(unittest.TestCase):
     def test_builds_success_and_error_lines(self):
         success = protocol.build_response('req-1', result={'fetched': True})
         self.assertTrue(success.endswith(b'\n'))
-        self.assertEqual(json.loads(success), {'version': 1, 'id': 'req-1', 'ok': True,
+        self.assertEqual(json.loads(success), {'version': 2, 'id': 'req-1', 'ok': True,
                                                'payload_bytes': 0, 'result': {'fetched': True}})
         failure = protocol.build_response('req-2', error={'code': 'denied', 'message': 'not allowed'})
-        self.assertEqual(json.loads(failure), {'version': 1, 'id': 'req-2', 'ok': False,
+        self.assertEqual(json.loads(failure), {'version': 2, 'id': 'req-2', 'ok': False,
                                                'payload_bytes': 0,
                                                'error': {'code': 'denied', 'message': 'not allowed'}})
 
@@ -95,47 +92,23 @@ class AccessProtocolTests(unittest.TestCase):
                 build()
         self.assertEqual(json.loads(protocol.build_response('req', result=None))['result'], None)
 
-    def test_fragmented_request_header_and_body_are_streamed_exactly(self):
-        body = b'\x00\n\ropaque bundle bytes'
-        request = self.request(operation='git.push', oid='a' * 40,
-                               payload_bytes=len(body)) + body
-
-        class Fragmented:
-            def __init__(self, data):
-                self.data = io.BytesIO(data)
-
-            def read(self, size=-1):
-                return self.data.read(min(size, 1))
-
+    def test_request_frames_carry_metadata_only(self):
+        header = self.request(operation='git.push', oid='b' * 40)
         sink = io.BytesIO()
-        parsed = protocol.read_request_frame(Fragmented(request), sink)
-        self.assertEqual(parsed['payload_bytes'], len(body))
-        self.assertEqual(sink.getvalue(), body)
+        parsed = protocol.read_request_frame(io.BytesIO(header), sink)
+        self.assertEqual(parsed['payload_bytes'], 0)
+        self.assertEqual(sink.getvalue(), b'')
 
-    def test_request_frame_accepts_exact_limit_and_rejects_over_limit_and_truncation(self):
-        body = b'x' * protocol.MAX_PAYLOAD_BYTES
-        header = self.request(operation='git.push', oid='b' * 40,
-                              payload_bytes=protocol.MAX_PAYLOAD_BYTES)
-        sink = io.BytesIO()
-        parsed = protocol.read_request_frame(io.BytesIO(header + body), sink)
-        self.assertEqual(parsed['payload_bytes'], protocol.MAX_PAYLOAD_BYTES)
-        self.assertEqual(len(sink.getvalue()), protocol.MAX_PAYLOAD_BYTES)
-
-        for raw in (self.request(operation='git.push', oid='c' * 40,
-                                 payload_bytes=protocol.MAX_PAYLOAD_BYTES + 1),
-                    self.request(operation='git.push', oid='c' * 40, payload_bytes=10) + b'abc',
+        for raw in (self.request(operation='git.push', oid='c' * 40, payload_bytes=1) + b'x',
+                    self.request(operation='git.fetch', payload_bytes=1) + b'x',
                     b' ' * protocol.MAX_HEADER_BYTES):
             with self.subTest(length=len(raw)), self.assertRaises(protocol.ProtocolError):
                 protocol.read_request_frame(io.BytesIO(raw), io.BytesIO())
 
-    def test_response_frame_has_exact_declared_body_and_rejects_bad_body(self):
-        payload = b'bundle\n\x00bytes'
-        frame = protocol.build_response('req-3', result={'oid': 'd' * 40}, payload=payload)
-        line, body = frame.split(b'\n', 1)
-        header = json.loads(line)
-        self.assertEqual(header['payload_bytes'], len(payload))
-        self.assertEqual(body, payload)
-        for bad in (None, 'bytes', b'x' * (protocol.MAX_PAYLOAD_BYTES + 1)):
+    def test_response_frame_has_no_payload(self):
+        frame = protocol.build_response('req-3', result={'oid': 'd' * 40})
+        self.assertEqual(json.loads(frame)['payload_bytes'], 0)
+        for bad in (None, 'bytes', b'x'):
             with self.subTest(payload_type=type(bad).__name__), self.assertRaises(protocol.ProtocolError):
                 protocol.build_response('req', result={}, payload=bad)
         with self.assertRaises(protocol.ProtocolError):

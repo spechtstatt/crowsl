@@ -1,24 +1,16 @@
-"""Bounded access protocol framing and JSON-header validation.
+"""Bounded JSON framing for CroWSL tool requests.
 
-Each frame is a strict UTF-8 JSON header terminated by LF, followed immediately
-by exactly the declared number of opaque payload bytes. Headers are limited to
-16 KiB and payloads to 2 MiB. ``git.push`` carries a bundle for import into a
-broker-owned repository and may include an expected old OID for compare-and-swap.
-A future dispatcher must compare that value with trusted current server state
-before replacing a ref. ``git.fetch`` requests an operation with no request
-body. Response payload semantics still depend on the caller's defined result.
-
-This module validates/fragments data only. It does not authorize requests or
-perform Git, filesystem, network, or credential operations. It does not define
-bundle export or remote Git semantics and is not a complete broker contract.
+Git requests carry metadata only. Git objects move between the configured
+workspace and the remote inside the WSL-side service; no bundle crosses this
+socket. This module performs framing only and does not authorize or execute.
 """
 
 import json
 import re
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_HEADER_BYTES = 16 * 1024
-MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 0
 MAX_MESSAGE_BYTES = MAX_HEADER_BYTES  # Backward-compatible name for header bound.
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z", re.ASCII)
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}\Z", re.ASCII)
@@ -112,10 +104,8 @@ def parse_request_line(raw):
         if (not isinstance(old_oid, str) or not _OID.fullmatch(old_oid) or
                 len(old_oid) != len(value["oid"])):
             raise ProtocolError("invalid expected old Git object id")
-    if operation == "git.push" and size == 0:
-        raise ProtocolError("git.push requires a bundle payload")
-    if operation == "git.fetch" and size != 0:
-        raise ProtocolError("git.fetch request must not contain a payload")
+    if size != 0:
+        raise ProtocolError("Git requests do not carry a payload")
     return value
 
 

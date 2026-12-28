@@ -37,7 +37,6 @@ main() {
     create|configure|start|stop|restart|delete|shell|upgrade) require_rootless ;;
     network) if [[ "${1:-list}" == set || "${1:-list}" == reload ]]; then require_rootless; fi ;;
     image) if [[ "${1:-list}" == build || "${1:-list}" == prune ]]; then require_rootless; fi ;;
-    access) if [[ "${1:-}" == setup ]]; then require_rootless; fi ;;
   esac
   case "$command" in
     help|-h|--help) usage ;;

@@ -284,26 +284,6 @@ access_command disable demo
         self.assertEqual(access_cli.read_credential(
             self.root, "origin", "https://github.com/acme/widget.git"), ("alice", "secret-token"))
 
-    def test_apply_requires_worker_setup_before_changing_active_policy(self):
-        if os.name == "nt":
-            self.skipTest("the Windows checkout is not mounted into this WSL environment")
-        state = access_cli.access_state.AccessState(self.root)
-        state.configure("demo", configured("demo"))
-        script = f'''set -Eeuo pipefail
-KIT_DIR={str(ROOT)!r}
-STATE_DIR={str(self.root.parent)!r}
-source "$KIT_DIR/lib/common.sh"
-source "$KIT_DIR/lib/access_cli.sh"
-load_instance() {{ INSTANCE_NETWORK=restricted; }}
-access_worker_image_id() {{ fail 'Access worker image is not installed; run crowsl access setup'; }}
-access_command apply demo
-'''
-        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                env=dict(os.environ, HOME=str(self.root.parent)))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("run crowsl access setup", result.stderr)
-        self.assertFalse((self.root / "active/demo.json").exists())
-
     def test_noninteractive_apply_reports_restart_after_applying_without_confirmation_error(self):
         if os.name == "nt":
             self.skipTest("the Windows checkout is not mounted into this WSL environment")
@@ -315,7 +295,6 @@ STATE_DIR={str(self.root.parent)!r}
 source "$KIT_DIR/lib/common.sh"
 source "$KIT_DIR/lib/access_cli.sh"
 load_instance() {{ INSTANCE_NETWORK=restricted; }}
-access_worker_image_id() {{ printf '%s\\n' '{'a' * 64}'; }}
 service_name() {{ printf 'crowsl-%s.service\\n' "$1"; }}
 systemctl() {{ return 0; }}
 service_action() {{ printf called > {str(self.root.parent / 'service-action-called')!r}; }}

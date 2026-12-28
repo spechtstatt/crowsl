@@ -134,9 +134,6 @@ access_command() {
   local sub=${1:-} name='' target='' url='' username=''
   (($# == 0)) || shift
   case "$sub" in
-    setup)
-      (($# == 0)) || fail 'Usage: crowsl access setup'
-      access_worker_image_setup ;;
     show)
       (($# <= 1)) || fail 'Usage: crowsl access show [NAME]'
       name=${1:-}; [[ -n "$name" ]] || name=$(choose_instance) || return
@@ -166,8 +163,12 @@ access_command() {
       name=$1; load_instance "$name" || return
       [[ "$INSTANCE_NETWORK" != offline && "$INSTANCE_NETWORK" != unrestricted ]] ||
         fail "Access grants cannot be applied for $INSTANCE_NETWORK instances."
-      access_worker_image_id >/dev/null || return
       CROWSL_TRUSTED_NETWORK_PROFILE=$INSTANCE_NETWORK _access_python apply "$name" || return
+      if systemctl --user is-active --quiet "$(access_service_name "$name")" &&
+         [[ ! -S "$(access_service_socket_dir "$name")/access.sock" ]]; then
+        systemctl --user restart "$(access_service_name "$name")" ||
+          fail 'Access grants were applied, but the shared access service could not be refreshed.'
+      fi
       if systemctl --user is-active --quiet "$(service_name "$name")"; then
         if [[ "${ASSUME_YES:-no}" == yes ]] || can_prompt; then
           if confirm_action "Access grants are applied. Restart instance $name now to mount its dedicated access endpoint?" no; then
@@ -206,6 +207,6 @@ access_command() {
           _access_python credential remove "$2" ;;
         *) fail 'Usage: crowsl access credential list|set TARGET|remove TARGET' ;;
       esac ;;
-    *) fail 'Usage: crowsl access setup|configure|grant|show|apply|disable|credential' ;;
+    *) fail 'Usage: crowsl access configure|grant|show|apply|disable|credential' ;;
   esac
 }

@@ -1,27 +1,22 @@
 # External Git access
 
-CroWSL's per-instance access broker is **experimental**. Public GitHub fetch and authenticated
-private GitHub fetch/push have been exercised from disposable CroWSL Pi instances using rebuilt
-image clients. Gitea still needs end-to-end validation. Review the limits below before use.
+CroWSL's WSL-side access service is **experimental**. Git fetch and push are performed by the
+service against the workspace saved for the selected instance. The agent sends only a named
+target and exact branch ref; no repository path, Git bundle, or token crosses the socket.
+Gitea and live provider operations still need end-to-end validation.
 
 The design is opt-in and separate from the instance's network profile. Access is disabled
 until you explicitly save and apply grants. Ordinary starts and upgrades do not add grants.
 Offline instances cannot use external access. Access must not be used to bypass an offline
 network profile.
 
-## Set up the worker image
+## Configure access
 
-Before enabling Git access, build the isolated worker image explicitly:
-
-```bash
-crowsl access setup
-```
-
-Setup uses rootless Podman to build the pinned worker image with the managed Linux CA bundle,
-then records its local image ID privately under `$XDG_CONFIG_HOME/crowsl/` (or
-`~/.config/crowsl/`). Applying grants checks that the fixed local tag matches the record;
-the broker runs the recorded immutable ID. Run setup again after changing the worker source,
-then restart an instance to use the rebuilt worker.
+No worker image build is required. Applying a grant enables the per-instance endpoint when the
+instance next starts. The user service runs as the WSL user and uses a clean temporary Git
+metadata directory for remote operations. The temporary directory shares the selected checkout's
+object store; fetched Git packs and an incoming ref are promoted into that checkout. Repository
+hooks and repository Git configuration are not used by the credentialed remote operation.
 
 ## Configure exact grants
 
@@ -93,10 +88,11 @@ The files contain the username and token as private local JSON files, with user-
 and directory permissions. They are not encrypted by CroWSL. Do not place tokens in a URL,
 shell command history or shared workspace.
 
-Each operation's isolated worker can read its temporary credential file. The relay restricts
-the destination host, but cannot inspect encrypted repository paths. A compromised worker
-could therefore use the credential for other repositories allowed by that credential on the
-same host. Use a provider token scoped to only the repositories and permissions needed.
+The WSL-side service reads the token from the private credential store only after policy
+authorization. A temporary helper makes it available to Git for the configured HTTPS host and
+repository path. The service runs as the WSL user, so the WSL user's account is the trust
+boundary; use a dedicated WSL distribution and a provider token scoped to the needed repository
+and permissions.
 
 Credentials are shared by target name across instances. Deleting an instance removes its
 access grants but keeps shared credentials; remove a credential explicitly when no longer needed.
@@ -130,15 +126,18 @@ crowsl-access push origin refs/heads/main --expected-old OBJECT_ID
 Each request must match an explicitly granted operation, target and exact branch ref.
 Fetch imports into `refs/crowsl/incoming/TARGET/BRANCH` so you can inspect
 the fetched branch before merging it yourself. Push is limited to the exact granted branch.
-The client sends a Git bundle through a dedicated per-instance Unix socket and limits a
-bundle payload to **2 MiB**. Large bundle history can exceed that limit. The client does
-not provide a general shell, arbitrary HTTP request, filesystem access or reusable network
-tunnel.
+The client sends metadata only through a dedicated per-instance Unix socket. The service reads
+and updates the saved workspace directly, so large repository history does not have a socket
+bundle-size ceiling. The client does not provide a general shell, arbitrary HTTP request,
+filesystem path selection or reusable network tunnel.
+
+After updating CroWSL, rebuild the Pi image so its bundled access client uses protocol version 2;
+existing images still contain the previous bundle-based client.
 
 For an existing remote branch, supply its expected current object ID with `--expected-old`;
-without it, push requires that the branch does not yet exist. Push uses Git's normal
-non-fast-forward protection; the expected-old preflight is not an atomic compare-and-swap.
-The host worker uses a temporary private repository and has no per-request total disk quota.
+without it, push requires that the branch does not yet exist. Git's force-with-lease option
+checks the expected remote value as part of the push. Git object parsing and network work run
+as the WSL user, with time limits but no per-request total disk quota.
 
 See [network access](network.md) for network profiles and [architecture](architecture.md)
 for CroWSL's isolation boundaries.

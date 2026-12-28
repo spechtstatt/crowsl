@@ -518,12 +518,12 @@ chmod 700 "$STATE_DIR/access" "$STATE_DIR/access/active"
 load_instance alpha
 write_quadlet alpha
 cat "$QUADLET_DIR/crowsl-alpha.container"
-cat "$HOME/config/systemd/user/crowsl-access-alpha.service"
+cat "$HOME/config/systemd/user/crowsl-access.service"
         ''', fixture)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Wants=crowsl-access-alpha.service', result.stdout)
+        self.assertIn('Wants=crowsl-access.service', result.stdout)
         self.assertIn('/crowsl-access/alpha:/run/crowsl-access:ro', result.stdout)
-        self.assertIn('PartOf=crowsl-alpha.service', result.stdout)
+        self.assertIn('--all-enabled', result.stdout)
 
         offline = dict(fixture)
         offline['config/crowsl/containers/alpha.conf'] = (
@@ -534,7 +534,7 @@ write_quadlet alpha
 cat "$QUADLET_DIR/crowsl-alpha.container"
 ''', offline)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn('crowsl-access-alpha.service', result.stdout)
+        self.assertNotIn('crowsl-access.service', result.stdout)
         self.assertNotIn('/run/crowsl-access', result.stdout)
 
     def test_active_access_and_preview_keep_separate_private_mounts_and_dependencies(self):
@@ -562,14 +562,14 @@ cat "$QUADLET_DIR/crowsl-alpha.container"
 ''', fixture)
         self.assertEqual(result.returncode, 0, result.stderr)
         first, second = result.stdout.split('---DISABLED---', 1)
-        self.assertIn('Wants=crowsl-access-alpha.service', first)
+        self.assertIn('Wants=crowsl-access.service', first)
         self.assertIn('Wants=crowsl-preview-alpha.service', first)
         self.assertIn('/run/crowsl-access:ro', result.stdout)
         self.assertIn('/run/crowsl-preview:rw', result.stdout)
         self.assertIn('Network=none', result.stdout)
         self.assertNotIn('/crowsl/proxy:/', result.stdout)
         self.assertIn('Wants=crowsl-preview-alpha.service', second)
-        self.assertNotIn('Wants=crowsl-access-alpha.service', second)
+        self.assertNotIn('Wants=crowsl-access.service', second)
         self.assertNotIn('/run/crowsl-access:ro', second)
         self.assertIn('/run/crowsl-preview:rw', second)
 
@@ -602,7 +602,7 @@ cat "$HOME/order"
         lines = result.stdout.splitlines()
         stop = lines.index('systemctl --user stop crowsl-alpha.service')
         remove = next(i for i, line in enumerate(lines) if line.startswith('podman rm '))
-        broker = lines.index('systemctl --user start crowsl-access-alpha.service')
+        broker = lines.index('systemctl --user start crowsl-access.service')
         ready = lines.index('broker ready')
         start = lines.index('systemctl --user start crowsl-alpha.service')
         self.assertLess(stop, remove)

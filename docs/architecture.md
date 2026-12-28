@@ -69,6 +69,11 @@ Agent startup is manual, not a Quadlet boot target; see [lifecycle](lifecycle.md
   read-only, but every file in it can be read and copied by agents and their processes. Keep credentials,
   secrets and instance-private data elsewhere. It is not a shared proxy/UI parent or a host control socket.
 - **Allowed services can receive data.** Domain allowlisting is not data-loss prevention or inspection of encrypted content.
+- **Tool access runs as the WSL user.** The on-demand access service is shared by enabled instances,
+  but each instance gets only its own Unix socket. Git uses a clean temporary metadata directory
+  connected to the selected workspace's object store; repository hooks and Git configuration do
+  not run in the credentialed remote operation. Credentials stay in WSL-owned state. A process
+  running as the same WSL user remains inside this trust boundary, so use a dedicated distribution.
 - **Local browser access is not authentication.** Do not expose browser interfaces through remote forwarding.
 - **The host is trusted.** CroWSL does not promise protection against kernel escapes or a compromised Windows/WSL host.
 

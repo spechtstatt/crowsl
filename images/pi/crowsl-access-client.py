@@ -24,9 +24,9 @@ import uuid
 
 
 SOCKET_PATH = "/run/crowsl-access/access.sock"
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_HEADER_BYTES = 16 * 1024
-MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 0
 MAX_GIT_OUTPUT_BYTES = 64 * 1024
 DEFAULT_TIMEOUT = 30
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z", re.ASCII)
@@ -242,39 +242,21 @@ def _make_request(operation, target, ref, *, payload_bytes, oid=None, expected_o
     return request
 
 
-def _bundle_from_repo(repo, ref, timeout):
-    oid = _validate_oid(_git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", timeout=timeout))
-    with tempfile.TemporaryDirectory(prefix="crowsl-access-push-") as temp:
-        bundle = Path(temp) / "request.bundle"
-        _git(repo, "bundle", "create", str(bundle), ref, timeout=timeout)
-        if not bundle.is_file() or bundle.is_symlink():
-            raise AccessClientError("Local Git did not create a regular bundle")
-        if bundle.stat().st_size > MAX_PAYLOAD_BYTES:
-            raise AccessClientError("Git bundle exceeds the 2 MiB protocol limit")
-        heads = _git(repo, "bundle", "list-heads", str(bundle), timeout=timeout)
-        if heads.splitlines() != [f"{oid} {ref}"]:
-            raise AccessClientError("Git bundle does not match the requested ref and object ID")
-        data = bundle.read_bytes()
-        if len(data) > MAX_PAYLOAD_BYTES:
-            raise AccessClientError("Git bundle exceeds the 2 MiB protocol limit")
-        return oid, data
-
-
 def push(target, ref, *, repo=".", expected_old_oid=None,
          socket_path=SOCKET_PATH, timeout=DEFAULT_TIMEOUT):
-    """Send one exact local branch bundle to a named target over the socket."""
+    """Ask the WSL-side service to push the selected workspace branch."""
     target = _validate_target(target)
     ref = _validate_ref(ref)
     if expected_old_oid is not None:
         expected_old_oid = _validate_oid(expected_old_oid)
-    oid, bundle = _bundle_from_repo(Path(repo), ref, timeout)
+    oid = _validate_oid(_git(Path(repo), "rev-parse", "--verify", f"{ref}^{{commit}}", timeout=timeout))
     if expected_old_oid is not None and len(expected_old_oid) != len(oid):
         raise AccessClientError("Expected old object ID uses a different Git object format")
-    request = _make_request("git.push", target, ref, payload_bytes=len(bundle),
+    request = _make_request("git.push", target, ref, payload_bytes=0,
                             oid=oid, expected_old_oid=expected_old_oid)
-    result, response_payload = _exchange(request, bundle, socket_path=socket_path, timeout=timeout)
+    result, response_payload = _exchange(request, b"", socket_path=socket_path, timeout=timeout)
     if response_payload or result["oid"] != oid:
-        raise AccessClientError("Broker push result does not match the sent bundle")
+        raise AccessClientError("Broker push result does not match the workspace branch")
     return result
 
 
@@ -287,58 +269,11 @@ def fetch(target, ref, *, repo=".", socket_path=SOCKET_PATH, timeout=DEFAULT_TIM
     target = _validate_target(target)
     ref = _validate_ref(ref)
     request = _make_request("git.fetch", target, ref, payload_bytes=0)
-    result, bundle = _exchange(request, b"", socket_path=socket_path, timeout=timeout)
-    if result["oid"] == "" or not bundle:
-        raise AccessClientError("Broker fetch returned an empty bundle")
-    if len(bundle) > MAX_PAYLOAD_BYTES:
-        raise AccessClientError("Broker bundle exceeds the 2 MiB protocol limit")
-
-    repo = Path(repo)
+    result, response_payload = _exchange(request, b"", socket_path=socket_path, timeout=timeout)
+    if response_payload or result["oid"] == "":
+        raise AccessClientError("Broker fetch returned an invalid result")
     incoming_ref = _incoming_ref(target, ref)
-    with tempfile.TemporaryDirectory(prefix="crowsl-access-fetch-") as temp:
-        bundle_path = Path(temp) / "response.bundle"
-        fd = os.open(bundle_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(bundle)
-            stream.flush()
-            os.fsync(stream.fileno())
-        heads = _git(repo, "bundle", "list-heads", str(bundle_path), timeout=timeout)
-        if heads.splitlines() != [f"{result['oid']} {ref}"]:
-            raise AccessClientError("Broker bundle does not match the requested ref and object ID")
-        _git(repo, "bundle", "verify", str(bundle_path), timeout=timeout)
-
-        current = _git(repo, "for-each-ref", "--format=%(refname) %(objectname)",
-                       incoming_ref, timeout=timeout)
-        fields = [line.split(" ", 1) for line in current.splitlines()]
-        if any(len(item) != 2 or item[0] != incoming_ref for item in fields):
-            raise AccessClientError("Incoming ref namespace is already occupied")
-        if len(fields) > 1:
-            raise AccessClientError("Incoming ref lookup was ambiguous")
-        old_oid = fields[0][1] if fields else None
-        if old_oid == result["oid"]:
-            return {**result, "incoming_ref": incoming_ref}
-        stage_ref = f"refs/crowsl/staging/{uuid.uuid4().hex}"
-        try:
-            _git(repo, "fetch", "--no-tags", "--no-recurse-submodules", str(bundle_path),
-                 f"+{ref}:{stage_ref}", timeout=timeout)
-            staged = _git(repo, "for-each-ref", "--format=%(refname) %(objectname)",
-                          stage_ref, timeout=timeout)
-            if staged.splitlines() != [f"{stage_ref} {result['oid']}"]:
-                raise AccessClientError("Imported bundle object did not match broker result")
-            _git(repo, "cat-file", "-e", f"{result['oid']}^{{commit}}", timeout=timeout)
-            if old_oid is not None:
-                try:
-                    _git(repo, "merge-base", "--is-ancestor", old_oid, result["oid"], timeout=timeout)
-                except AccessClientError as exc:
-                    raise AccessClientError("Non-fast-forward incoming updates are not accepted") from exc
-            expected_old = old_oid or ("0" * len(result["oid"]))
-            _git(repo, "update-ref", incoming_ref, result["oid"], expected_old, timeout=timeout)
-            return {**result, "incoming_ref": incoming_ref}
-        finally:
-            try:
-                _git(repo, "update-ref", "-d", stage_ref, timeout=timeout)
-            except AccessClientError:
-                pass
+    return {**result, "incoming_ref": incoming_ref}
 
 
 def main(argv=None):

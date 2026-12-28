@@ -51,6 +51,7 @@ class BrokerFixture(unittest.TestCase):
         self.thread.start()
         self.addCleanup(self.stop_broker)
 
+
     def stop_broker(self):
         if getattr(self, 'broker', None) is not None:
             self.broker.close()
@@ -59,7 +60,7 @@ class BrokerFixture(unittest.TestCase):
 
     def request(self, *, operation='git.fetch', target='origin', ref='refs/heads/main',
                 payload=b'', extra=None):
-        value = {'version': 1, 'id': 'req-1', 'operation': operation,
+        value = {'version': 2, 'id': 'req-1', 'operation': operation,
                  'target': target, 'ref': ref, 'payload_bytes': len(payload)}
         if operation == 'git.push':
             value['oid'] = 'a' * 40
@@ -291,21 +292,32 @@ class AccessServiceProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             access_service.trusted_profile(self.instances, 'dev')
 
-    @unittest.skipUnless(os.name == 'posix', 'worker identity requires POSIX ownership')
-    def test_worker_identity_requires_private_valid_record(self):
-        record = self.root / 'access-worker-image-id'
-        with self.assertRaisesRegex(ValueError, 'not set up'):
-            access_service.worker_image_id(self.state.root)
-        record.write_text('a' * 64 + '\n')
-        record.chmod(0o600)
-        self.assertEqual(access_service.worker_image_id(self.state.root), 'sha256:' + 'a' * 64)
-        record.chmod(0o644)
-        with self.assertRaisesRegex(ValueError, 'not private'):
-            access_service.worker_image_id(self.state.root)
-        record.chmod(0o600)
-        record.write_text('invalid\n')
-        with self.assertRaisesRegex(ValueError, 'malformed'):
-            access_service.worker_image_id(self.state.root)
+class TrustedWorkspaceTests(unittest.TestCase):
+    def test_workspace_is_resolved_from_saved_instance_and_confined_to_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            workspace_root = root / "workspaces"
+            workspace = workspace_root / "Project Space"
+            instances = root / "instances"
+            workspace.mkdir(parents=True)
+            instances.mkdir()
+            (instances / "dev.conf").write_text(
+                "INSTANCE_WORKSPACE='" + str(workspace) + "'\n", encoding="utf-8")
+            self.assertEqual(access_service.trusted_workspace(instances, workspace_root, "dev"),
+                             workspace)
+            (instances / "dev.conf").write_text(
+                "INSTANCE_WORKSPACE='" + str(root) + "'\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "escapes"):
+                access_service.trusted_workspace(instances, workspace_root, "dev")
+
+    def test_workspace_config_rejects_missing_value(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            instances = root / "instances"
+            instances.mkdir()
+            (instances / "dev.conf").write_text("INSTANCE_NETWORK=restricted\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no valid workspace"):
+                access_service.trusted_workspace(instances, root, "dev")
 
 
 if __name__ == '__main__':

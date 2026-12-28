@@ -68,13 +68,13 @@ class AccessClientProtocolTests(unittest.TestCase):
 
         def handler(request, payload):
             captured.update(request=request, payload=payload)
-            response = {"version": 1, "id": request_id, "ok": True,
+            response = {"version": 2, "id": request_id, "ok": True,
                         "payload_bytes": 0,
                         "result": {"ref": "refs/heads/main", "oid": "a" * 40}}
             return (json.dumps(response, separators=(",", ":")).encode() + b"\n")
 
         fake = FakeSocket(handler)
-        request = {"version": 1, "id": request_id, "operation": "git.fetch",
+        request = {"version": 2, "id": request_id, "operation": "git.fetch",
                    "target": "origin", "ref": "refs/heads/main", "payload_bytes": 0}
         with patch.object(client.socket, "socket", return_value=fake):
             result, payload = client._exchange(request, b"", socket_path=client.SOCKET_PATH, timeout=1)
@@ -87,11 +87,11 @@ class AccessClientProtocolTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(client.socket, "AF_UNIX"), "requires Unix domain sockets")
     def test_exchange_rejects_mismatched_response_id_and_oversize_payload(self):
-        request = {"version": 1, "id": "request-1", "operation": "git.fetch",
+        request = {"version": 2, "id": "request-1", "operation": "git.fetch",
                    "target": "origin", "ref": "refs/heads/main", "payload_bytes": 0}
 
         def wrong_id(_request, _payload):
-            return (b'{"version":1,"id":"other","ok":true,"payload_bytes":0,'
+            return (b'{"version":2,"id":"other","ok":true,"payload_bytes":0,'
                     b'"result":{"ref":"refs/heads/main","oid":"' + b"a" * 40 + b'"}}\n')
 
         fake = FakeSocket(wrong_id)
@@ -100,7 +100,7 @@ class AccessClientProtocolTests(unittest.TestCase):
                 client._exchange(request, b"", socket_path=client.SOCKET_PATH, timeout=1)
 
         def too_large(_request, _payload):
-            response = {"version": 1, "id": "request-1", "ok": True,
+            response = {"version": 2, "id": "request-1", "ok": True,
                         "payload_bytes": client.MAX_PAYLOAD_BYTES + 1,
                         "result": {"ref": "refs/heads/main", "oid": "a" * 40}}
             return json.dumps(response).encode() + b"\n"
@@ -127,8 +127,6 @@ class AccessClientGitTests(unittest.TestCase):
         self._git("add", "tracked.txt", cwd=self.source)
         self._git("commit", "-qm", "fixture", cwd=self.source)
         self.oid = self._git("rev-parse", "HEAD", cwd=self.source)
-        self.bundle = self.root / "server.bundle"
-        self._git("bundle", "create", str(self.bundle), self.ref, cwd=self.source)
         self._git("clone", "-q", str(self.source), str(self.receiver))
         (self.receiver / "tracked.txt").write_text("local dirty edit\n")
         (self.receiver / "untracked.txt").write_text("keep me\n")
@@ -143,12 +141,12 @@ class AccessClientGitTests(unittest.TestCase):
     def test_fractional_timeout_works_for_local_git(self):
         self.assertEqual(client._git(self.source, 'rev-parse', 'HEAD', timeout=2.5), self.oid)
 
-    def test_push_sends_exact_bundle_and_optional_expected_old_oid(self):
+    def test_push_sends_metadata_only_and_optional_expected_old_oid(self):
         captured = {}
 
         def handler(request, payload):
             captured.update(request=request, payload=payload)
-            response = {"version": 1, "id": request["id"], "ok": True,
+            response = {"version": 2, "id": request["id"], "ok": True,
                         "payload_bytes": 0,
                         "result": {"ref": request["ref"], "oid": request["oid"]}}
             return json.dumps(response, separators=(",", ":")).encode() + b"\n"
@@ -159,45 +157,38 @@ class AccessClientGitTests(unittest.TestCase):
                                  expected_old_oid="b" * len(self.oid), socket_path="/test/socket")
         self.assertEqual(result, {"ref": self.ref, "oid": self.oid})
         self.assertEqual(captured["request"]["expected_old_oid"], "b" * len(self.oid))
-        self.assertEqual(captured["request"]["payload_bytes"], len(captured["payload"]))
-        self.assertLessEqual(len(captured["payload"]), client.MAX_PAYLOAD_BYTES)
+        self.assertEqual(captured["request"]["payload_bytes"], 0)
+        self.assertEqual(captured["payload"], b"")
         self.assertEqual(fake.path, "/test/socket")
         self.assertNotIn(str(self.source), json.dumps(captured["request"]))
 
-    def test_fetch_imports_incoming_ref_without_changing_worktree(self):
+    def test_fetch_returns_workspace_incoming_ref_without_payload(self):
         def handler(request, payload):
             self.assertEqual(request["operation"], "git.fetch")
             self.assertEqual(request["payload_bytes"], 0)
             self.assertEqual(payload, b"")
-            data = self.bundle.read_bytes()
-            response = {"version": 1, "id": request["id"], "ok": True,
-                        "payload_bytes": len(data),
+            response = {"version": 2, "id": request["id"], "ok": True,
+                        "payload_bytes": 0,
                         "result": {"ref": self.ref, "oid": self.oid}}
-            return json.dumps(response, separators=(",", ":")).encode() + b"\n" + data
+            return json.dumps(response, separators=(",", ":")).encode() + b"\n"
 
         fake = FakeSocket(handler)
         with patch.object(client.socket, "socket", return_value=fake):
             result = client.fetch("origin", self.ref, repo=self.receiver, socket_path="/test/socket")
         self.assertEqual(result["incoming_ref"], "refs/crowsl/incoming/origin/main")
-        self.assertEqual(self._git("rev-parse", result["incoming_ref"], cwd=self.receiver), self.oid)
         self.assertEqual(self._git("rev-parse", "HEAD", cwd=self.receiver), self.oid)
-        self.assertEqual((self.receiver / "tracked.txt").read_text(), "local dirty edit\n")
-        self.assertEqual((self.receiver / "untracked.txt").read_text(), "keep me\n")
 
-    def test_fetch_rejects_bundle_result_mismatch_without_ref_mutation(self):
+    def test_fetch_rejects_mismatched_response_ref(self):
         def handler(request, _payload):
-            data = self.bundle.read_bytes()
-            response = {"version": 1, "id": request["id"], "ok": True,
-                        "payload_bytes": len(data),
-                        "result": {"ref": self.ref, "oid": "f" * len(self.oid)}}
-            return json.dumps(response, separators=(",", ":")).encode() + b"\n" + data
+            response = {"version": 2, "id": request["id"], "ok": True,
+                        "payload_bytes": 0,
+                        "result": {"ref": "refs/heads/other", "oid": "f" * len(self.oid)}}
+            return json.dumps(response, separators=(",", ":")).encode() + b"\n"
 
         fake = FakeSocket(handler)
         with patch.object(client.socket, "socket", return_value=fake):
             with self.assertRaisesRegex(client.AccessClientError, "does not match"):
                 client.fetch("origin", self.ref, repo=self.receiver)
-        self.assertEqual(self._git("for-each-ref", "--format=%(refname)", "refs/crowsl/incoming",
-                                   cwd=self.receiver), "")
 
 
 if __name__ == "__main__":

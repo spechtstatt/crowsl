@@ -201,7 +201,11 @@ class AccessBroker:
                 payload.seek(0)
                 connection.settimeout(self.client_timeout)
                 try:
-                    result, response_payload = self.operation_handler(request, target_url, payload)
+                    # Attach the socket's trusted instance identity for handlers
+                    # that resolve paths from CroWSL state. Never trust a caller
+                    # supplied instance name on the wire.
+                    handler_request = {**request, "instance": self.instance}
+                    result, response_payload = self.operation_handler(handler_request, target_url, payload)
                     response = access_protocol.build_response(request_id, result=result,
                                                               payload=response_payload)
                 except Exception:
