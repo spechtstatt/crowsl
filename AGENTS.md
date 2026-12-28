@@ -49,9 +49,10 @@
 
 ## Delivery
 
-- Follow the milestone-only branch and pull-request workflow in `CONTRIBUTING.md`:
-  assign issues to an open milestone before work, target that milestone branch, and
-  clean up merged issue branches and worktrees without discarding other work.
+- Follow the milestone-only workflow in `CONTRIBUTING.md`: assign issues to an
+  open milestone before work, commit issue and eligible issue-less changes directly
+  to its milestone branch, and open a pull request only when integrating the
+  completed milestone into `main`.
 - Follow the contributor workflow: choose focused tests for small, localized changes; run
   `bash tests/run.sh` for broad or cross-cutting changes and before releases. Report when the full
   suite was not run. Review the diff and make coherent autonomous commits. Package with
