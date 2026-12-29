@@ -88,6 +88,7 @@ network/access_cli.py
 network/access_handler.py
 network/access_policy.py
 network/access_protocol.py
+network/access_rest.py
 network/access_service.py
 network/access_state.py
 network/agent_setup.py

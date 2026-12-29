@@ -19,6 +19,7 @@ from pathlib import Path
 import access_broker
 import access_cli
 import access_handler
+import access_rest
 import access_state
 
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,62}$")
@@ -102,9 +103,12 @@ def run_host(state_root: Path, instance_dir: Path, workspace_root: Path,
         access_cli.read_credential, credential_root=state_root,
         workspace_for_instance=lambda name: trusted_workspace(instance_dir, workspace_root, name),
         workspace_root=workspace_root)
+    rest_handler = access_rest.RestOperationHandler(access_cli.read_credential)
 
     def serialized_handler(request, target_url, payload):
         with operation_lock:
+            if request.get("operation") == "rest.request":
+                return rest_handler(request, target_url, payload)
             return git_handler(request, target_url, payload)
 
     brokers = []

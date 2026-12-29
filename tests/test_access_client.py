@@ -68,13 +68,13 @@ class AccessClientProtocolTests(unittest.TestCase):
 
         def handler(request, payload):
             captured.update(request=request, payload=payload)
-            response = {"version": 2, "id": request_id, "ok": True,
+            response = {"version": 3, "id": request_id, "ok": True,
                         "payload_bytes": 0,
                         "result": {"ref": "refs/heads/main", "oid": "a" * 40}}
             return (json.dumps(response, separators=(",", ":")).encode() + b"\n")
 
         fake = FakeSocket(handler)
-        request = {"version": 2, "id": request_id, "operation": "git.fetch",
+        request = {"version": 3, "id": request_id, "operation": "git.fetch",
                    "target": "origin", "ref": "refs/heads/main", "payload_bytes": 0}
         with patch.object(client.socket, "socket", return_value=fake):
             result, payload = client._exchange(request, b"", socket_path=client.SOCKET_PATH, timeout=1)
@@ -87,11 +87,11 @@ class AccessClientProtocolTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(client.socket, "AF_UNIX"), "requires Unix domain sockets")
     def test_exchange_rejects_mismatched_response_id_and_oversize_payload(self):
-        request = {"version": 2, "id": "request-1", "operation": "git.fetch",
+        request = {"version": 3, "id": "request-1", "operation": "git.fetch",
                    "target": "origin", "ref": "refs/heads/main", "payload_bytes": 0}
 
         def wrong_id(_request, _payload):
-            return (b'{"version":2,"id":"other","ok":true,"payload_bytes":0,'
+            return (b'{"version":3,"id":"other","ok":true,"payload_bytes":0,'
                     b'"result":{"ref":"refs/heads/main","oid":"' + b"a" * 40 + b'"}}\n')
 
         fake = FakeSocket(wrong_id)
@@ -100,7 +100,7 @@ class AccessClientProtocolTests(unittest.TestCase):
                 client._exchange(request, b"", socket_path=client.SOCKET_PATH, timeout=1)
 
         def too_large(_request, _payload):
-            response = {"version": 2, "id": "request-1", "ok": True,
+            response = {"version": 3, "id": "request-1", "ok": True,
                         "payload_bytes": client.MAX_PAYLOAD_BYTES + 1,
                         "result": {"ref": "refs/heads/main", "oid": "a" * 40}}
             return json.dumps(response).encode() + b"\n"
@@ -146,7 +146,7 @@ class AccessClientGitTests(unittest.TestCase):
 
         def handler(request, payload):
             captured.update(request=request, payload=payload)
-            response = {"version": 2, "id": request["id"], "ok": True,
+            response = {"version": 3, "id": request["id"], "ok": True,
                         "payload_bytes": 0,
                         "result": {"ref": request["ref"], "oid": request["oid"]}}
             return json.dumps(response, separators=(",", ":")).encode() + b"\n"
@@ -167,7 +167,7 @@ class AccessClientGitTests(unittest.TestCase):
             self.assertEqual(request["operation"], "git.fetch")
             self.assertEqual(request["payload_bytes"], 0)
             self.assertEqual(payload, b"")
-            response = {"version": 2, "id": request["id"], "ok": True,
+            response = {"version": 3, "id": request["id"], "ok": True,
                         "payload_bytes": 0,
                         "result": {"ref": self.ref, "oid": self.oid}}
             return json.dumps(response, separators=(",", ":")).encode() + b"\n"
@@ -180,7 +180,7 @@ class AccessClientGitTests(unittest.TestCase):
 
     def test_fetch_rejects_mismatched_response_ref(self):
         def handler(request, _payload):
-            response = {"version": 2, "id": request["id"], "ok": True,
+            response = {"version": 3, "id": request["id"], "ok": True,
                         "payload_bytes": 0,
                         "result": {"ref": "refs/heads/other", "oid": "f" * len(self.oid)}}
             return json.dumps(response, separators=(",", ":")).encode() + b"\n"
@@ -189,6 +189,19 @@ class AccessClientGitTests(unittest.TestCase):
         with patch.object(client.socket, "socket", return_value=fake):
             with self.assertRaisesRegex(client.AccessClientError, "does not match"):
                 client.fetch("origin", self.ref, repo=self.receiver)
+
+    def test_rest_request_sends_bounded_relative_request(self):
+        captured = {}
+        def exchange(request, payload, **_kwargs):
+            captured.update(request=request, payload=payload)
+            return {"status": 201, "content_type": "application/json"}, b'{"id":1}'
+        with patch.object(client, "_exchange", side_effect=exchange):
+            result = client.rest_request("api", "POST", "repos/acme/app/issues", body=b"{}")
+        self.assertEqual(captured["request"]["operation"], "rest.request")
+        self.assertEqual(captured["request"]["path"], "repos/acme/app/issues")
+        self.assertEqual(captured["payload"], b"{}")
+        self.assertEqual(result["status"], 201)
+        self.assertEqual(result["body"], b'{"id":1}')
 
 
 if __name__ == "__main__":

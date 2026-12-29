@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experimental Git access client for a per-instance Unix socket.
+"""Experimental Git and REST access client for a per-instance Unix socket.
 
 Its response shape and user experience are experimental. It does
 not authenticate the socket peer; the server must enforce trusted caller and
@@ -24,9 +24,12 @@ import uuid
 
 
 SOCKET_PATH = "/run/crowsl-access/access.sock"
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 MAX_HEADER_BYTES = 16 * 1024
-MAX_PAYLOAD_BYTES = 0
+MAX_REQUEST_BODY_BYTES = 64 * 1024
+MAX_RESPONSE_BODY_BYTES = 256 * 1024
+MAX_PAYLOAD_BYTES = MAX_RESPONSE_BODY_BYTES
+MAX_GIT_FILE_BYTES = 0
 MAX_GIT_OUTPUT_BYTES = 64 * 1024
 DEFAULT_TIMEOUT = 30
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z", re.ASCII)
@@ -119,7 +122,7 @@ def _exchange(request, payload, *, socket_path, timeout):
     if not hasattr(socket, "AF_UNIX"):
         raise AccessClientError("CroWSL access sockets require Linux")
     header = (json.dumps(request, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
-    if len(header) > MAX_HEADER_BYTES or len(payload) > MAX_PAYLOAD_BYTES:
+    if len(header) > MAX_HEADER_BYTES or len(payload) > MAX_REQUEST_BODY_BYTES:
         raise AccessClientError("Request exceeds protocol size limits")
     deadline = time.monotonic() + timeout
     try:
@@ -138,7 +141,7 @@ def _exchange(request, payload, *, socket_path, timeout):
                     or response["id"] != request["id"] or type(response["ok"]) is not bool):
                 raise AccessClientError("Broker response does not match request")
             size = response["payload_bytes"]
-            if type(size) is not int or not 0 <= size <= MAX_PAYLOAD_BYTES:
+            if type(size) is not int or not 0 <= size <= MAX_RESPONSE_BODY_BYTES:
                 raise AccessClientError("Invalid broker payload size")
             if not response["ok"]:
                 error = response.get("error")
@@ -147,6 +150,13 @@ def _exchange(request, payload, *, socket_path, timeout):
                     raise AccessClientError("Invalid broker error response")
                 raise AccessClientError(f"Broker rejected request ({error['code']})")
             result = response.get("result")
+            if request["operation"] == "rest.request":
+                if (not isinstance(result, dict) or set(result) != {"status", "content_type"}
+                        or type(result.get("status")) is not int
+                        or not isinstance(result.get("content_type"), str)):
+                    raise AccessClientError("Broker result does not match the REST request")
+                response_payload = _recv_exact(connection, size, deadline) if size else b""
+                return result, response_payload
             if (not isinstance(result, dict) or set(result) != {"ref", "oid"}
                     or result.get("ref") != request["ref"]):
                 raise AccessClientError("Broker result does not match the requested ref")
@@ -180,7 +190,7 @@ def _git(repo, *args, timeout=DEFAULT_TIMEOUT):
         raise AccessClientError("Timeout must be a positive finite number")
     cpu_seconds = max(1, math.ceil(timeout))
     limits = (f"import os,resource,sys; resource.setrlimit(resource.RLIMIT_FSIZE,"
-              f"({MAX_PAYLOAD_BYTES},{MAX_PAYLOAD_BYTES})); "
+              f"({MAX_GIT_FILE_BYTES},{MAX_GIT_FILE_BYTES})); "
               f"resource.setrlimit(resource.RLIMIT_CPU,({cpu_seconds},{cpu_seconds})); "
               f"resource.setrlimit(resource.RLIMIT_AS,(1073741824,1073741824)); "
               f"os.execvpe(sys.argv[1],sys.argv[1:],os.environ)")
@@ -265,7 +275,7 @@ def _incoming_ref(target, ref):
 
 
 def fetch(target, ref, *, repo=".", socket_path=SOCKET_PATH, timeout=DEFAULT_TIMEOUT):
-    """Fetch one approved branch bundle into a separate incoming ref only."""
+    """Fetch one provider-authorized branch into a separate incoming ref."""
     target = _validate_target(target)
     ref = _validate_ref(ref)
     request = _make_request("git.fetch", target, ref, payload_bytes=0)
@@ -276,8 +286,26 @@ def fetch(target, ref, *, repo=".", socket_path=SOCKET_PATH, timeout=DEFAULT_TIM
     return {**result, "incoming_ref": incoming_ref}
 
 
+def rest_request(target, method, path, *, body=b"", socket_path=SOCKET_PATH,
+                 timeout=DEFAULT_TIMEOUT):
+    """Send one bounded REST request to a configured fixed API base."""
+    target = _validate_target(target)
+    if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+        raise AccessClientError("Unsupported REST method")
+    if (not isinstance(path, str) or not path or path.startswith(("/", "\\")) or
+            "\\" in path or "#" in path or "%" in path or ".." in path.split("/")):
+        raise AccessClientError("Invalid relative REST path")
+    if not isinstance(body, bytes) or len(body) > MAX_REQUEST_BODY_BYTES:
+        raise AccessClientError("REST request body exceeds the limit")
+    request = {"version": PROTOCOL_VERSION, "id": uuid.uuid4().hex,
+               "operation": "rest.request", "target": target, "method": method,
+               "path": path, "payload_bytes": len(body)}
+    result, response_body = _exchange(request, body, socket_path=socket_path, timeout=timeout)
+    return {**result, "body": response_body}
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Experimental CroWSL Git access socket client")
+    parser = argparse.ArgumentParser(description="Experimental CroWSL tool access socket client")
     subparsers = parser.add_subparsers(dest="operation", required=True)
     for operation in ("fetch", "push"):
         sub = subparsers.add_parser(operation)
@@ -287,6 +315,12 @@ def main(argv=None):
         sub.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
         if operation == "push":
             sub.add_argument("--expected-old", help="expected remote object ID; never guessed")
+    rest = subparsers.add_parser("rest", help="send a bounded request to a configured REST API")
+    rest.add_argument("target")
+    rest.add_argument("method", choices=("GET", "POST", "PUT", "PATCH", "DELETE"))
+    rest.add_argument("path", help="relative path under the configured API base URL")
+    rest.add_argument("--body-file", help="optional JSON request body file (maximum 64 KiB)")
+    rest.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     args = parser.parse_args(argv)
     try:
         if not math.isfinite(args.timeout) or args.timeout <= 0:
@@ -294,15 +328,25 @@ def main(argv=None):
         if args.operation == "push":
             result = push(args.target, args.ref, repo=args.repo,
                           expected_old_oid=args.expected_old, timeout=args.timeout)
-        else:
+        elif args.operation == "fetch":
             result = fetch(args.target, args.ref, repo=args.repo, timeout=args.timeout)
+        else:
+            try:
+                body = Path(args.body_file).read_bytes() if args.body_file else b""
+            except OSError as exc:
+                raise AccessClientError("Cannot read REST request body file") from exc
+            result = rest_request(args.target, args.method, args.path, body=body,
+                                  timeout=args.timeout)
     except AccessClientError as exc:
         print(f"Access client error: {exc}", file=sys.stderr)
         return 1
     if args.operation == "fetch":
         print(f"Fetched {result['ref']} at {result['oid']} into {result['incoming_ref']}")
-    else:
+    elif args.operation == "push":
         print(f"Pushed {result['ref']} at {result['oid']}")
+    else:
+        print(f"HTTP {result['status']} {result['content_type']}")
+        sys.stdout.buffer.write(result["body"])
     return 0
 
 

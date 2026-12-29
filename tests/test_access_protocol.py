@@ -10,7 +10,7 @@ import access_protocol as protocol
 
 class AccessProtocolTests(unittest.TestCase):
     def request(self, **updates):
-        value = {'version': 2, 'id': 'req-1', 'operation': 'git.fetch',
+        value = {'version': 3, 'id': 'req-1', 'operation': 'git.fetch',
                  'target': 'origin', 'ref': 'refs/heads/main', 'payload_bytes': 0}
         value.update(updates)
         return (json.dumps(value, separators=(',', ':')) + '\n').encode()
@@ -33,7 +33,7 @@ class AccessProtocolTests(unittest.TestCase):
                 protocol.parse_request_line(raw)
 
     def test_rejects_invalid_version_and_operation(self):
-        for updates in ({'version': True}, {'version': 3}, {'operation': 'git.clone'}):
+        for updates in ({'version': True}, {'version': 2}, {'operation': 'git.clone'}):
             with self.subTest(updates=updates), self.assertRaises(protocol.ProtocolError):
                 protocol.parse_request_line(self.request(**updates))
 
@@ -70,10 +70,10 @@ class AccessProtocolTests(unittest.TestCase):
     def test_builds_success_and_error_lines(self):
         success = protocol.build_response('req-1', result={'fetched': True})
         self.assertTrue(success.endswith(b'\n'))
-        self.assertEqual(json.loads(success), {'version': 2, 'id': 'req-1', 'ok': True,
+        self.assertEqual(json.loads(success), {'version': 3, 'id': 'req-1', 'ok': True,
                                                'payload_bytes': 0, 'result': {'fetched': True}})
         failure = protocol.build_response('req-2', error={'code': 'denied', 'message': 'not allowed'})
-        self.assertEqual(json.loads(failure), {'version': 2, 'id': 'req-2', 'ok': False,
+        self.assertEqual(json.loads(failure), {'version': 3, 'id': 'req-2', 'ok': False,
                                                'payload_bytes': 0,
                                                'error': {'code': 'denied', 'message': 'not allowed'}})
 
@@ -105,14 +105,28 @@ class AccessProtocolTests(unittest.TestCase):
             with self.subTest(length=len(raw)), self.assertRaises(protocol.ProtocolError):
                 protocol.read_request_frame(io.BytesIO(raw), io.BytesIO())
 
-    def test_response_frame_has_no_payload(self):
+    def test_response_frame_has_bounded_payload(self):
         frame = protocol.build_response('req-3', result={'oid': 'd' * 40})
         self.assertEqual(json.loads(frame)['payload_bytes'], 0)
-        for bad in (None, 'bytes', b'x'):
+        for bad in (None, 'bytes'):
             with self.subTest(payload_type=type(bad).__name__), self.assertRaises(protocol.ProtocolError):
                 protocol.build_response('req', result={}, payload=bad)
         with self.assertRaises(protocol.ProtocolError):
+            protocol.build_response('req', result={}, payload=b'x' * (protocol.MAX_RESPONSE_BODY_BYTES + 1))
+        with self.assertRaises(protocol.ProtocolError):
             protocol.build_response('req', error={'code': 'denied', 'message': 'no'}, payload=b'x')
+
+    def test_rest_request_shape_and_bounded_body(self):
+        request = {'version': 3, 'id': 'rest-1', 'operation': 'rest.request',
+                   'target': 'api', 'method': 'POST', 'path': 'repos/acme/app/issues',
+                   'payload_bytes': 3}
+        parsed = protocol.parse_request_line((json.dumps(request) + '\n').encode())
+        self.assertEqual(parsed['method'], 'POST')
+        with self.assertRaises(protocol.ProtocolError):
+            protocol.parse_request_line((json.dumps({**request,
+                'payload_bytes': protocol.MAX_REQUEST_BODY_BYTES + 1}) + '\n').encode())
+        with self.assertRaises(protocol.ProtocolError):
+            protocol.parse_request_line((json.dumps({**request, 'path': '\ud800'}) + '\n').encode())
 
 
 if __name__ == '__main__':

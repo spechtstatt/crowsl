@@ -8,9 +8,12 @@ socket. This module performs framing only and does not authorize or execute.
 import json
 import re
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 MAX_HEADER_BYTES = 16 * 1024
-MAX_PAYLOAD_BYTES = 0
+MAX_REQUEST_BODY_BYTES = 64 * 1024
+MAX_RESPONSE_BODY_BYTES = 256 * 1024
+MAX_PAYLOAD_BYTES = MAX_RESPONSE_BODY_BYTES
+MAX_RESPONSE_BYTES = MAX_RESPONSE_BODY_BYTES
 MAX_MESSAGE_BYTES = MAX_HEADER_BYTES  # Backward-compatible name for header bound.
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z", re.ASCII)
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}\Z", re.ASCII)
@@ -20,7 +23,7 @@ _MISSING = object()
 
 
 class ProtocolError(ValueError):
-    """The request or response does not conform to protocol version 1."""
+    """The request or response does not conform to protocol version 3."""
 
 
 def _unique_object(pairs):
@@ -76,8 +79,12 @@ def parse_request_line(raw):
         raise ProtocolError("request is not valid JSON") from exc
     if not isinstance(value, dict):
         raise ProtocolError("request must be a JSON object")
-    required = {"version", "id", "operation", "target", "ref", "payload_bytes"}
     operation = value.get("operation")
+    required = {"version", "id", "operation", "target", "payload_bytes"}
+    if operation in ("git.fetch", "git.push"):
+        required |= {"ref"}
+    if operation == "rest.request":
+        required |= {"method", "path"}
     allowed = required | ({"oid"} if operation == "git.push" else set())
     if operation == "git.push" and "expected_old_oid" in value:
         allowed.add("expected_old_oid")
@@ -87,15 +94,28 @@ def parse_request_line(raw):
         raise ProtocolError("unsupported protocol version")
     if not isinstance(value["id"], str) or not _REQUEST_ID.fullmatch(value["id"]):
         raise ProtocolError("invalid request id")
-    if operation not in ("git.fetch", "git.push"):
+    if operation not in ("git.fetch", "git.push", "rest.request"):
         raise ProtocolError("unsupported operation")
     size = value["payload_bytes"]
-    if type(size) is not int or not 0 <= size <= MAX_PAYLOAD_BYTES:
+    limit = MAX_REQUEST_BODY_BYTES if operation == "rest.request" else 0
+    if type(size) is not int or not 0 <= size <= limit:
         raise ProtocolError("invalid payload size")
     if not isinstance(value["target"], str) or not _IDENTIFIER.fullmatch(value["target"]):
         raise ProtocolError("invalid target name")
-    if not _valid_ref(value["ref"]):
+    if operation.startswith("git.") and not _valid_ref(value["ref"]):
         raise ProtocolError("invalid Git ref")
+    if operation == "rest.request":
+        if (not isinstance(value["method"], str) or
+                value["method"] not in ("GET", "POST", "PUT", "PATCH", "DELETE")):
+            raise ProtocolError("unsupported REST method")
+        try:
+            path_size = len(value["path"].encode("utf-8")) if isinstance(value["path"], str) else 0
+        except UnicodeEncodeError as exc:
+            raise ProtocolError("invalid REST path") from exc
+        if (not isinstance(value["path"], str) or not value["path"] or
+                path_size > 4096 or
+                any(ord(char) < 0x20 or ord(char) == 0x7f for char in value["path"])):
+            raise ProtocolError("invalid REST path")
     if operation == "git.push" and (not isinstance(value["oid"], str) or
                                      not _OID.fullmatch(value["oid"])):
         raise ProtocolError("invalid Git object id")
@@ -104,7 +124,7 @@ def parse_request_line(raw):
         if (not isinstance(old_oid, str) or not _OID.fullmatch(old_oid) or
                 len(old_oid) != len(value["oid"])):
             raise ProtocolError("invalid expected old Git object id")
-    if size != 0:
+    if operation != "rest.request" and size != 0:
         raise ProtocolError("Git requests do not carry a payload")
     return value
 
@@ -159,7 +179,7 @@ def build_response(request_id, *, result=_MISSING, error=_MISSING, payload=b""):
         raise ProtocolError("invalid request id")
     if (result is _MISSING) == (error is _MISSING):
         raise ProtocolError("provide exactly one of result or error")
-    if not isinstance(payload, bytes) or len(payload) > MAX_PAYLOAD_BYTES:
+    if not isinstance(payload, bytes) or len(payload) > MAX_RESPONSE_BODY_BYTES:
         raise ProtocolError("invalid response payload")
     if error is not _MISSING:
         if payload:

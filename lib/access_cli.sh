@@ -6,15 +6,18 @@ _access_python() {
 }
 
 _access_policy_file() {
-  local destination=$1 instance=$2 target=$3 url=$4 fetch=$5 push=$6
-  python3 - "$destination" "$instance" "$target" "$url" "$fetch" "$push" <<'PY'
+  local destination=$1 instance=$2 target=$3 url=$4 tool=$5 fetch=$6 push=$7
+  python3 - "$destination" "$instance" "$target" "$url" "$tool" "$fetch" "$push" <<'PY'
 import json
 import sys
-path, instance, target, url, fetch, push = sys.argv[1:]
+path, instance, target, url, tool, fetch, push = sys.argv[1:]
 operations = {}
-for operation, enabled in (("git.fetch", fetch), ("git.push", push)):
-    if enabled == "yes":
-        operations[operation] = [target]
+if tool == "git":
+    for operation, enabled in (("git.fetch", fetch), ("git.push", push)):
+        if enabled == "yes":
+            operations[operation] = [target]
+else:
+    operations["rest.request"] = [target]
 document = {"version": 2, "instance": instance, "enabled": True,
             "targets": {target: url}, "operations": operations}
 with open(path, "w", encoding="utf-8") as stream:
@@ -38,15 +41,15 @@ PY
 }
 
 _access_configure() {
-  local name=${1:-} target='' url='' fetch=no push=no temp='' option configured_file confirm_result
-  (($#)) || fail 'Usage: crowsl access configure NAME [--target NAME --url HTTPS_URL] [--fetch|--no-fetch] [--push|--no-push]'
+  local name=${1:-} target='' url='' tool=git fetch=no push=no temp='' option configured_file confirm_result
+  (($#)) || fail 'Usage: crowsl access configure NAME [--tool git|rest] [--target NAME --url HTTPS_URL] [--fetch|--no-fetch] [--push|--no-push]'
   shift
   [[ -n "$name" && "$name" != -* ]] || fail 'Usage: crowsl access configure NAME [options]'
   while (($#)); do
     case "$1" in
-      --target|--url)
+      --target|--url|--tool)
         option=$1; (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail "Missing value for $option"
-        case "$option" in --target) target=$2;; --url) url=$2;; esac
+        case "$option" in --target) target=$2;; --url) url=$2;; --tool) tool=$2;; esac
         shift 2 ;;
       --fetch) fetch=yes; shift ;;
       --no-fetch) fetch=no; shift ;;
@@ -61,8 +64,8 @@ _access_configure() {
     fail "Access grants require an online restricted network profile; $name uses $INSTANCE_NETWORK. Run 'crowsl network set $name' first."
   if can_prompt; then
     [[ -n "$target" ]] || target=$(ask_value 'Target name' 'origin' --target)
-    [[ -n "$url" ]] || url=$(ask_value 'Exact HTTPS repository URL' '' --url)
-    if [[ "$fetch" == no && "$push" == no ]]; then
+    [[ -n "$url" ]] || url=$(ask_value 'Exact HTTPS target URL' '' --url)
+    if [[ "$tool" == git && "$fetch" == no && "$push" == no ]]; then
       printf 'Grant operations for %s:\n  1) Fetch only\n  2) Fetch and push\n  3) Push only\n' "$target" >&2
       case "$(select_choice 'Git access' 'fetch' 'fetch-and-push' 'push')" in
         fetch) fetch=yes ;;
@@ -72,10 +75,14 @@ _access_configure() {
     fi
   else
     [[ -n "$target" ]] || fail 'Missing target name. Supply --target.'
-    [[ -n "$url" ]] || fail 'Missing HTTPS repository URL. Supply --url.'
-    [[ "$fetch" == yes || "$push" == yes ]] || fail 'Grant at least one operation with --fetch or --push.'
+    [[ -n "$url" ]] || fail 'Missing HTTPS URL. Supply --url.'
   fi
-  [[ "$fetch" == yes || "$push" == yes ]] || fail 'Grant at least one operation.'
+  [[ "$tool" == git || "$tool" == rest ]] || fail 'Tool must be git or rest.'
+  if [[ "$tool" == rest ]]; then
+    [[ "$fetch" == no && "$push" == no ]] || fail 'REST access cannot be combined with Git operation flags.'
+  else
+    [[ "$fetch" == yes || "$push" == yes ]] || fail 'Grant at least one Git operation.'
+  fi
   configured_file="$STATE_DIR/access/configured/$name.json"
   if [[ -e "$configured_file" || -L "$configured_file" ]]; then
     if confirm_action "Replace all saved access grants for $name with the target and operations shown above?" no; then
@@ -89,7 +96,7 @@ _access_configure() {
   fi
   umask 077
   temp=$(mktemp "$STATE_DIR/.access-policy.XXXXXX") || fail 'Could not create temporary access policy file'
-  _access_policy_file "$temp" "$name" "$target" "$url" "$fetch" "$push" || { rm -f -- "$temp"; return 1; }
+  _access_policy_file "$temp" "$name" "$target" "$url" "$tool" "$fetch" "$push" || { rm -f -- "$temp"; return 1; }
   local result=0
   _access_python configure "$name" --file "$temp" || result=$?
   rm -f -- "$temp"
@@ -98,15 +105,15 @@ _access_configure() {
 }
 
 _access_grant() {
-  local name=${1:-} target='' url='' fetch=no push=no option options=()
-  (($#)) || fail 'Usage: crowsl access grant NAME --target TARGET --url HTTPS_URL [--fetch] [--push]'
+  local name=${1:-} target='' url='' tool=git fetch=no push=no option options=()
+  (($#)) || fail 'Usage: crowsl access grant NAME [--tool git|rest] --target TARGET --url HTTPS_URL [--fetch] [--push]'
   shift
-  [[ -n "$name" && "$name" != -* ]] || fail 'Usage: crowsl access grant NAME --target TARGET --url HTTPS_URL [--fetch] [--push]'
+  [[ -n "$name" && "$name" != -* ]] || fail 'Usage: crowsl access grant NAME [--tool git|rest] --target TARGET --url HTTPS_URL [--fetch] [--push]'
   while (($#)); do
     case "$1" in
-      --target|--url)
+      --target|--url|--tool)
         option=$1; (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail "Missing value for $option"
-        case "$option" in --target) target=$2;; --url) url=$2;; esac
+        case "$option" in --target) target=$2;; --url) url=$2;; --tool) tool=$2;; esac
         shift 2 ;;
       --fetch) fetch=yes; shift ;;
       --push) push=yes; shift ;;
@@ -116,12 +123,18 @@ _access_grant() {
   done
   [[ -n "$target" ]] || fail 'Missing target name. Supply --target.'
   [[ -n "$url" ]] || fail 'Missing HTTPS repository URL. Supply --url.'
-  [[ "$fetch" == yes || "$push" == yes ]] || fail 'Grant at least one operation with --fetch or --push.'
+  [[ "$tool" == git || "$tool" == rest ]] || fail 'Tool must be git or rest.'
+  if [[ "$tool" == rest ]]; then
+    [[ "$fetch" == no && "$push" == no ]] || fail 'REST access cannot be combined with Git operation flags.'
+    options+=(--rest)
+  else
+    [[ "$fetch" == yes || "$push" == yes ]] || fail 'Grant at least one Git operation with --fetch or --push.'
+    [[ "$fetch" != yes ]] || options+=(--fetch)
+    [[ "$push" != yes ]] || options+=(--push)
+  fi
   load_instance "$name" || return
   [[ "$INSTANCE_NETWORK" != offline && "$INSTANCE_NETWORK" != unrestricted ]] ||
     fail "Access grants require an online restricted network profile; $name uses $INSTANCE_NETWORK. Run 'crowsl network set $name' first."
-  [[ "$fetch" != yes ]] || options+=(--fetch)
-  [[ "$push" != yes ]] || options+=(--push)
   _access_python grant "$name" --target "$target" --url "$url" "${options[@]}" || return
   printf "Apply these saved grants explicitly with: crowsl access apply %s\n\n" "$name"
 }

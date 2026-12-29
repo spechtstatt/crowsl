@@ -192,7 +192,7 @@ class AccessBroker:
                         trusted_network_profile=profile,
                         operation=request["operation"],
                         target=request["target"],
-                        ref=request["ref"],
+                        ref=request.get("ref"),
                     )
                 except Exception:
                     self._send(connection, request_id,

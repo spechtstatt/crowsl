@@ -135,6 +135,21 @@ class AccessCliTests(unittest.TestCase):
         self.assertIn("already uses a different URL", result.stderr)
         self.assertEqual(state.load_configured("dev"), before)
 
+    def test_rest_grant_accepts_api_base_and_keeps_provider_permissions_authoritative(self):
+        if access_cli.access_state.fcntl is None:
+            self.skipTest("POSIX flock is unavailable")
+        result = self.run_cli("grant", "dev", "--target", "github-api",
+                              "--url", "https://api.github.com", "--rest")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = access_cli.access_state.AccessState(self.root).load_configured("dev")
+        self.assertEqual(saved["targets"], {"github-api": "https://api.github.com"})
+        self.assertEqual(saved["operations"], {"rest.request": ["github-api"]})
+        access_cli._write_credential(self.root, "github-api", "https://api.github.com",
+                                     "user", "secret")
+        self.assertEqual(access_cli.read_credential(self.root, "github-api",
+                                                    "https://api.github.com"),
+                         ("user", "secret"))
+
     def test_credentials_are_private_and_bound_to_url(self):
         access_cli._write_credential(self.root, "origin", "https://github.com/acme/widget.git",
                                      "alice", "secret-token")
@@ -248,6 +263,26 @@ access_command grant demo --target origin --url https://github.com/acme/widget.g
         self.assertEqual(saved["operations"]["git.fetch"], ["origin"])
         self.assertEqual(saved["operations"]["git.push"], ["origin"])
         self.assertFalse((self.root / "active/demo.json").exists())
+
+    def test_crowsl_can_configure_a_rest_target_without_git_branch_flags(self):
+        if os.name == "nt":
+            self.skipTest("the Windows checkout is not mounted into this WSL environment")
+        script = f'''set -Eeuo pipefail
+KIT_DIR={str(ROOT)!r}
+STATE_DIR={str(self.root.parent)!r}
+source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/access_service.sh"
+source "$KIT_DIR/lib/access_cli.sh"
+load_instance() {{ INSTANCE_NETWORK=restricted; }}
+NON_INTERACTIVE=yes
+access_command grant demo --tool rest --target github-api --url https://api.github.com
+'''
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                env=dict(os.environ, HOME=str(self.root.parent)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = access_cli.access_state.AccessState(self.root).load_configured("demo")
+        self.assertEqual(saved["targets"], {"github-api": "https://api.github.com"})
+        self.assertEqual(saved["operations"], {"rest.request": ["github-api"]})
 
     def test_crowsl_disable_revokes_active_grants_without_restart_or_credential_removal(self):
         if os.name == "nt":

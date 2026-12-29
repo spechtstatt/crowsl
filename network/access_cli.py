@@ -61,7 +61,7 @@ def _target_url(value: str) -> str:
         compiled = access_policy.compile_policy({
             "version": 2, "instance": "credential", "enabled": True,
             "network": "restricted", "targets": {"target": value},
-            "operations": {"git.fetch": ["target"]},
+            "operations": {"rest.request": ["target"]},
         }, trusted_network_profile="restricted")
     except access_policy.PolicyError as exc:
         raise CliError(str(exc)) from exc
@@ -69,17 +69,21 @@ def _target_url(value: str) -> str:
 
 
 def _add_grant(root: Path, instance: str, target: str, url: str,
-               *, fetch: bool, push: bool) -> dict:
+               *, fetch: bool, push: bool, rest: bool = False) -> dict:
     """Merge target-level tool grants under the configured policy lock."""
     target = _name(target)
-    if not fetch and not push:
-        raise CliError("grant at least one operation with --fetch or --push")
+    if rest and (fetch or push):
+        raise CliError("REST access cannot be combined with Git fetch or push")
+    if not fetch and not push and not rest:
+        raise CliError("grant at least one operation with --fetch or --push, or select REST")
     url = _target_url(url)
     operations = {}
     if fetch:
         operations["git.fetch"] = [target]
     if push:
         operations["git.push"] = [target]
+    if rest:
+        operations["rest.request"] = [target]
     try:
         addition = access_policy.compile_policy({
             "version": 2, "instance": instance, "enabled": True,
@@ -221,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     grant.add_argument("--url", required=True, help="exact HTTPS repository URL")
     grant.add_argument("--fetch", action="store_true")
     grant.add_argument("--push", action="store_true")
+    grant.add_argument("--rest", action="store_true")
     apply = sub.add_parser("apply", help="apply saved policy for a trusted network profile")
     apply.add_argument("instance")
     credential = sub.add_parser("credential", help="manage private target credentials")
@@ -243,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Configured access policy for {result['instance']}; active policy was not changed.")
         elif args.command == "grant":
             result = _add_grant(args.root, args.instance, args.target, args.url,
-                                fetch=args.fetch, push=args.push)
+                                fetch=args.fetch, push=args.push, rest=args.rest)
             print(f"Added grant to configured access policy for {result['instance']}; active policy was not changed.")
         elif args.command == "show":
             if not NAME.fullmatch(args.instance):

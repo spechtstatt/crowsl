@@ -76,7 +76,7 @@ class AccessPolicyTests(unittest.TestCase):
         self.reject(policy(enabled=1))
         self.reject(policy(operations=[]))
 
-    def test_only_named_git_operations_and_target_lists_are_allowed(self):
+    def test_only_named_tool_operations_and_target_lists_are_allowed(self):
         for operations in (
             {'git.clone': ['origin']},
             {'git.fetch': []},
@@ -89,6 +89,11 @@ class AccessPolicyTests(unittest.TestCase):
                 self.reject(policy(operations=operations))
         self.reject(policy(targets={'origin': 'https://github.com/acme/widget.git',
                                     'unused': 'https://github.com/acme/other.git'}))
+
+    def test_rest_grant_allows_fixed_api_base_url_without_git_grant(self):
+        source = policy(targets={'api': 'https://api.github.com'},
+                        operations={'rest.request': ['api']})
+        self.assertEqual(self.compile(source)['targets'], {'api': 'https://api.github.com'})
 
     def test_one_tool_operation_can_name_multiple_targets(self):
         source = policy(
@@ -106,7 +111,7 @@ class AccessPolicyTests(unittest.TestCase):
             'https://localhost/acme/widget', 'https://git.local/acme/widget',
             'https://127.0.0.1/acme/widget', 'https://[::1]/acme/widget',
             'https://github.com/acme/%2e%2e/other', 'https://github.com/acme\\other/widget',
-            'https://github.com/acme/../widget', 'https://github.com/acme//widget', 'https://github.com/',
+            'https://github.com/acme/../widget', 'https://github.com/acme//widget',
         ]
         for url in invalid:
             with self.subTest(url=url):
@@ -158,6 +163,17 @@ class AccessPolicyTests(unittest.TestCase):
             access_policy.authorize(offline, trusted_instance='dev',
                                     trusted_network_profile='offline', operation='git.fetch',
                                     target='origin', ref='refs/heads/main')
+
+    def test_authorize_allows_rest_target_without_git_ref_and_denies_missing_grant(self):
+        active = self.compile(policy(targets={'api': 'https://api.github.com'},
+                                     operations={'rest.request': ['api']}))
+        self.assertEqual(access_policy.authorize(
+            active, trusted_instance='dev', trusted_network_profile='restricted',
+            operation='rest.request', target='api'), 'https://api.github.com')
+        with self.assertRaises(access_policy.PolicyError):
+            access_policy.authorize(active, trusted_instance='dev',
+                                    trusted_network_profile='restricted',
+                                    operation='git.fetch', target='api', ref='refs/heads/main')
 
 
 if __name__ == '__main__':

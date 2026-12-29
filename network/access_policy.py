@@ -20,7 +20,7 @@ NAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._~-]+$")
 REF_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\\\[]")
-OPERATIONS = ("git.fetch", "git.push")
+OPERATIONS = ("git.fetch", "git.push", "rest.request")
 
 
 class PolicyError(ValueError):
@@ -49,7 +49,7 @@ def _name(value: object, context: str) -> str:
     return value
 
 
-def _target_url(value: object) -> str:
+def _target_url(value: object, *, allow_base: bool = False) -> str:
     if not isinstance(value, str) or not value or value != value.strip():
         _fail("Target URL must be a non-empty HTTPS URL")
     if any(ord(char) < 0x20 or ord(char) == 0x7f for char in value):
@@ -84,12 +84,13 @@ def _target_url(value: object) -> str:
     if len(host) > 253 or "." not in host or not all(DNS_LABEL.fullmatch(label) for label in host.split(".")):
         _fail("Target URL must use a valid fully qualified DNS hostname")
     path = parsed.path
-    if not path or path == "/":
-        _fail("Target URL must identify a repository path")
-    segments = path[1:].split("/")
-    if any(not segment or segment in (".", "..") or not PATH_SEGMENT.fullmatch(segment) for segment in segments):
-        _fail("Target URL contains an unsafe repository path")
-    return f"https://{host}{path}"
+    if path and path != "/":
+        segments = path[1:].split("/")
+        if any(not segment or segment in (".", "..") or not PATH_SEGMENT.fullmatch(segment) for segment in segments):
+            _fail("Target URL contains an unsafe path")
+    if (not path or path == "/") and not allow_base:
+        _fail("Git target URL must identify a repository path")
+    return f"https://{host}{'' if path == '/' else path}"
 
 
 def _ref(value: object) -> str:
@@ -136,12 +137,14 @@ def compile_policy(document: object, *, trusted_network_profile: str) -> dict:
     if not isinstance(targets_raw, dict):
         _fail("Policy targets must be an object")
     targets: dict[str, str] = {}
-    for raw_name, raw_url in targets_raw.items():
-        target_name = _name(raw_name, "target")
-        targets[target_name] = _target_url(raw_url)
     operations_raw = policy["operations"]
     if not isinstance(operations_raw, dict):
         _fail("Policy operations must be an object")
+    for raw_name, raw_url in targets_raw.items():
+        target_name = _name(raw_name, "target")
+        rest_targets = operations_raw.get("rest.request", [])
+        allow_base = isinstance(rest_targets, list) and target_name in rest_targets
+        targets[target_name] = _target_url(raw_url, allow_base=allow_base)
     unknown_operations = set(operations_raw) - set(OPERATIONS)
     if unknown_operations:
         _fail(f"Unsupported operation(s): {', '.join(sorted(map(str, unknown_operations)))}")
@@ -182,8 +185,8 @@ def compile_policy(document: object, *, trusted_network_profile: str) -> dict:
 
 def authorize(snapshot: object, *, trusted_instance: str,
               trusted_network_profile: str, operation: str,
-              target: str, ref: str) -> str:
-    """Authorize one exact operation/target/ref against trusted active state.
+              target: str, ref: str | None = None) -> str:
+    """Authorize one exact operation/target against trusted active state.
 
     The instance name and network profile must come from CroWSL-controlled
     instance state, never from an agent request. Returns the configured target
@@ -200,9 +203,12 @@ def authorize(snapshot: object, *, trusted_instance: str,
         _fail("Access policy is disabled")
     if not isinstance(operation, str) or operation not in OPERATIONS:
         _fail("Operation is not granted")
-    if not isinstance(target, str) or not isinstance(ref, str):
-        _fail("Target and ref must be strings")
-    _ref(ref)
+    if not isinstance(target, str):
+        _fail("Target must be a string")
+    if operation.startswith("git."):
+        if not isinstance(ref, str):
+            _fail("Git operations require a branch ref")
+        _ref(ref)
     grants = compiled["operations"].get(operation, {})
     if target not in grants:
         _fail("Operation and target are not granted")

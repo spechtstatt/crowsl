@@ -76,10 +76,10 @@ Advanced network profiles:
                              Inspect network profiles and their rule files
 
 External access (opt-in):
-  access configure NAME [--target NAME --url HTTPS_URL]
+  access configure NAME [--tool git|rest] [--target NAME --url HTTPS_URL]
       [--fetch|--no-fetch] [--push|--no-push]
                              Save tool grants for a URL; does not activate them
-  access grant NAME --target TARGET --url HTTPS_URL [--fetch] [--push]
+  access grant NAME [--tool git|rest] --target TARGET --url HTTPS_URL [--fetch] [--push]
                              Add tool access without replacing other grants
   access apply NAME          Apply saved grants for the instance's current network profile
   access disable NAME        Immediately revoke grants; restart to remove the endpoint mount

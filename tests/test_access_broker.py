@@ -30,8 +30,10 @@ class BrokerFixture(unittest.TestCase):
             'version': 2,
             'instance': 'dev',
             'enabled': True,
-            'targets': {'origin': 'https://github.com/acme/widget.git'},
-            'operations': {'git.fetch': ['origin'], 'git.push': ['origin']},
+            'targets': {'origin': 'https://github.com/acme/widget.git',
+                        'api': 'https://api.github.com'},
+            'operations': {'git.fetch': ['origin'], 'git.push': ['origin'],
+                           'rest.request': ['api']},
         })
         self.state.apply_configured('dev', trusted_network_profile='restricted')
         self.calls = []
@@ -59,8 +61,11 @@ class BrokerFixture(unittest.TestCase):
 
     def request(self, *, operation='git.fetch', target='origin', ref='refs/heads/main',
                 payload=b'', extra=None):
-        value = {'version': 2, 'id': 'req-1', 'operation': operation,
+        value = {'version': 3, 'id': 'req-1', 'operation': operation,
                  'target': target, 'ref': ref, 'payload_bytes': len(payload)}
+        if operation == 'rest.request':
+            value.pop('ref')
+            value.update({'method': 'GET', 'path': 'repos/acme/app', 'target': 'api'})
         if operation == 'git.push':
             value['oid'] = 'a' * 40
         if extra:
@@ -144,6 +149,13 @@ class BrokerFixture(unittest.TestCase):
         response, _ = self.call(self.request(ref='refs/heads/private'))
         self.assertTrue(response['ok'])
         self.assertEqual(self.calls[0][0]['ref'], 'refs/heads/private')
+
+    def test_rest_request_is_authorized_for_its_named_api_target(self):
+        response, payload = self.call(self.request(operation='rest.request'))
+        self.assertTrue(response['ok'])
+        self.assertEqual(self.calls[0][0]['path'], 'repos/acme/app')
+        self.assertEqual(self.calls[0][1], 'https://api.github.com')
+        self.assertEqual(payload, b'')
 
     def test_trusted_instance_mismatch_denies_before_handler(self):
         path = self.state.root / 'active/dev.json'
