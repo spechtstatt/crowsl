@@ -500,10 +500,10 @@ cat "$QUADLET_DIR/crowsl-alpha.container"
         self.assertNotIn('PublishPort=', result.stdout)
 
     def test_quadlet_mounts_access_endpoint_only_for_applied_enabled_online_policy(self):
-        policy = ('{"version":1,"instance":"alpha","enabled":true,'
+        policy = ('{"version":2,"instance":"alpha","enabled":true,'
                   '"network":"github-copilot",'
                   '"targets":{"origin":"https://github.com/acme/widget.git"},'
-                  '"operations":{"git.fetch":{"origin":["refs/heads/main"]}}}')
+                  '"operations":{"git.fetch":["origin"]}}')
         fixture = {
             'config/crowsl/containers/alpha.conf':
                 'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=pi\n'
@@ -538,10 +538,10 @@ cat "$QUADLET_DIR/crowsl-alpha.container"
         self.assertNotIn('/run/crowsl-access', result.stdout)
 
     def test_active_access_and_preview_keep_separate_private_mounts_and_dependencies(self):
-        policy = ('{"version":1,"instance":"alpha","enabled":true,'
+        policy = ('{"version":2,"instance":"alpha","enabled":true,'
                   '"network":"github-copilot",'
                   '"targets":{"origin":"https://github.com/acme/widget.git"},'
-                  '"operations":{"git.fetch":{"origin":["refs/heads/main"]}}}')
+                  '"operations":{"git.fetch":["origin"]}}')
         fixture = {
             'config/crowsl/containers/alpha.conf':
                 'INSTANCE_IMAGE=sha256:123\nINSTANCE_VARIANT=pi\n'
@@ -617,9 +617,9 @@ import sys
 sys.path.insert(0, sys.argv[2])
 import access_state
 state = access_state.AccessState(sys.argv[1])
-state.configure("alpha", {"version": 1, "instance": "alpha", "enabled": True,
+state.configure("alpha", {"version": 2, "instance": "alpha", "enabled": True,
     "targets": {"origin": "https://github.com/acme/widget.git"},
-    "operations": {"git.fetch": {"origin": ["refs/heads/main"]}}})
+    "operations": {"git.fetch": ["origin"]}})
 state.apply_configured("alpha", trusted_network_profile="restricted")
 PY
 mkdir -p "$STATE_DIR/access/credentials"
@@ -658,9 +658,9 @@ import sys
 sys.path.insert(0, sys.argv[2])
 import access_state
 state = access_state.AccessState(sys.argv[1])
-state.configure("alpha", {"version": 1, "instance": "alpha", "enabled": True,
+state.configure("alpha", {"version": 2, "instance": "alpha", "enabled": True,
     "targets": {"origin": "https://github.com/acme/widget.git"},
-    "operations": {"git.fetch": {"origin": ["refs/heads/main"]}}})
+    "operations": {"git.fetch": ["origin"]}})
 state.apply_configured("alpha", trusted_network_profile="restricted")
 PY
 policy_names() { printf 'restricted\n'; }
@@ -684,7 +684,7 @@ state = access_state.AccessState(sys.argv[1])
 configured = state.load_configured("alpha")
 active = state.load_active("alpha", trusted_network_profile="offline")
 assert configured["enabled"] is True
-assert configured["operations"]["git.fetch"]["origin"] == ["refs/heads/main"]
+assert configured["operations"]["git.fetch"] == ["origin"]
 assert active["enabled"] is False and active["operations"] == {}
 PY
 ''', {'config/crowsl/containers/alpha.conf':
@@ -700,9 +700,9 @@ import sys
 sys.path.insert(0, sys.argv[2])
 import access_state
 state = access_state.AccessState(sys.argv[1])
-state.configure("alpha", {"version": 1, "instance": "alpha", "enabled": True,
+state.configure("alpha", {"version": 2, "instance": "alpha", "enabled": True,
     "targets": {"origin": "https://github.com/acme/widget.git"},
-    "operations": {"git.fetch": {"origin": ["refs/heads/main"]}}})
+    "operations": {"git.fetch": ["origin"]}})
 state.apply_configured("alpha", trusted_network_profile="restricted")
 PY
 mkdir -p "$STATE_DIR/access/credentials"

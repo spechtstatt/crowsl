@@ -14,11 +14,11 @@ import access_cli
 
 def configured(name="dev"):
     return {
-        "version": 1,
+        "version": 2,
         "instance": name,
         "enabled": True,
         "targets": {"origin": "https://github.com/acme/widget.git"},
-        "operations": {"git.fetch": {"origin": ["refs/heads/main"]}},
+        "operations": {"git.fetch": ["origin"]},
     }
 
 
@@ -61,7 +61,7 @@ class AccessCliTests(unittest.TestCase):
         state.configure("dev", configured())
         state.apply_configured("dev", trusted_network_profile="restricted")
         state._write("active", "dev", {
-            "version": 1, "instance": "dev", "enabled": False,
+            "version": 2, "instance": "dev", "enabled": False,
             "network": "offline", "targets": {}, "operations": {},
         })
         result = self.run_cli("show", "dev", CROWSL_TRUSTED_NETWORK_PROFILE="restricted")
@@ -73,7 +73,7 @@ class AccessCliTests(unittest.TestCase):
     def test_show_rejects_malformed_saved_active_snapshot(self):
         state = access_cli.access_state.AccessState(self.root)
         state._write("active", "dev", {
-            "version": 1, "instance": "dev", "enabled": True,
+            "version": 2, "instance": "dev", "enabled": True,
             "network": "offline", "targets": {}, "operations": {},
         })
         result = self.run_cli("show", "dev", CROWSL_TRUSTED_NETWORK_PROFILE="restricted")
@@ -95,14 +95,13 @@ class AccessCliTests(unittest.TestCase):
         state.configure("dev", configured())
         result = self.run_cli("grant", "dev", "--target", "origin",
                               "--url", "https://github.com/acme/widget.git",
-                              "--branch", "release", "--fetch", "--push")
+                              "--fetch", "--push")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("active policy was not changed", result.stdout)
         saved = state.load_configured("dev")
         self.assertEqual(saved["targets"], {"origin": "https://github.com/acme/widget.git"})
-        self.assertEqual(saved["operations"]["git.fetch"]["origin"],
-                         ["refs/heads/main", "refs/heads/release"])
-        self.assertEqual(saved["operations"]["git.push"]["origin"], ["refs/heads/release"])
+        self.assertEqual(saved["operations"]["git.fetch"], ["origin"])
+        self.assertEqual(saved["operations"]["git.push"], ["origin"])
         self.assertFalse((self.root / "active/dev.json").exists())
 
     def test_concurrent_grants_do_not_lose_each_other(self):
@@ -111,17 +110,17 @@ class AccessCliTests(unittest.TestCase):
         command = [sys.executable, str(ROOT / "network/access_cli.py"), "--root", str(self.root),
                    "grant", "dev", "--target", "origin",
                    "--url", "https://github.com/acme/widget.git"]
-        first = subprocess.Popen(command + ["--branch", "alpha", "--fetch"],
+        first = subprocess.Popen(command + ["--fetch"],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        second = subprocess.Popen(command + ["--branch", "beta", "--push"],
+        second = subprocess.Popen(command + ["--push"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         first_out, first_err = first.communicate(timeout=10)
         second_out, second_err = second.communicate(timeout=10)
         self.assertEqual(first.returncode, 0, first_err or first_out)
         self.assertEqual(second.returncode, 0, second_err or second_out)
         saved = access_cli.access_state.AccessState(self.root).load_configured("dev")
-        self.assertEqual(saved["operations"]["git.fetch"]["origin"], ["refs/heads/alpha"])
-        self.assertEqual(saved["operations"]["git.push"]["origin"], ["refs/heads/beta"])
+        self.assertEqual(saved["operations"],
+                         {"git.fetch": ["origin"], "git.push": ["origin"]})
 
     def test_grant_rejects_conflicting_exact_target_url_without_mutating_policy(self):
         if access_cli.access_state.fcntl is None:
@@ -131,7 +130,7 @@ class AccessCliTests(unittest.TestCase):
         before = state.load_configured("dev")
         result = self.run_cli("grant", "dev", "--target", "origin",
                               "--url", "https://github.com/acme/other.git",
-                              "--branch", "release", "--fetch")
+                              "--fetch")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already uses a different URL", result.stderr)
         self.assertEqual(state.load_configured("dev"), before)
@@ -179,10 +178,11 @@ class AccessCliTests(unittest.TestCase):
 KIT_DIR={str(ROOT)!r}
 STATE_DIR={str(self.root.parent)!r}
 source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/access_service.sh"
 source "$KIT_DIR/lib/access_cli.sh"
 load_instance() {{ INSTANCE_NETWORK=restricted; }}
 NON_INTERACTIVE=yes
-access_command configure demo --target origin --url https://github.com/acme/widget.git --branch main --fetch
+access_command configure demo --target origin --url https://github.com/acme/widget.git --fetch
 '''
         result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                                 env=dict(os.environ, HOME=str(self.root.parent)))
@@ -200,7 +200,7 @@ access_command configure demo --target origin --url https://github.com/acme/widg
         state = access_cli.access_state.AccessState(self.root)
         saved = state.load_configured("demo")
         self.assertEqual(saved["targets"], {"origin": "https://github.com/acme/widget.git"})
-        self.assertEqual(saved["operations"], {"git.fetch": {"origin": ["refs/heads/main"]}})
+        self.assertEqual(saved["operations"], {"git.fetch": ["origin"]})
         self.assertNotIn("network", saved)
         self.assertFalse((self.root / "active/demo.json").exists())
         self.assertFalse(list(self.root.parent.glob(".access-policy.*")))
@@ -212,10 +212,11 @@ access_command configure demo --target origin --url https://github.com/acme/widg
 KIT_DIR={str(ROOT)!r}
 STATE_DIR={str(self.root.parent)!r}
 source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/access_service.sh"
 source "$KIT_DIR/lib/access_cli.sh"
 load_instance() {{ INSTANCE_NETWORK=offline; }}
 NON_INTERACTIVE=yes
-access_command configure demo --target origin --url https://github.com/acme/widget.git --branch main --fetch
+access_command configure demo --target origin --url https://github.com/acme/widget.git --fetch
 '''
         result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                                 env=dict(os.environ, HOME=str(self.root.parent)))
@@ -232,10 +233,11 @@ access_command configure demo --target origin --url https://github.com/acme/widg
 KIT_DIR={str(ROOT)!r}
 STATE_DIR={str(self.root.parent)!r}
 source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/access_service.sh"
 source "$KIT_DIR/lib/access_cli.sh"
 load_instance() {{ INSTANCE_NETWORK=restricted; }}
 NON_INTERACTIVE=yes
-access_command grant demo --target origin --url https://github.com/acme/widget.git --branch release --push
+access_command grant demo --target origin --url https://github.com/acme/widget.git --push
 '''
         result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                                 env=dict(os.environ, HOME=str(self.root.parent)))
@@ -243,8 +245,8 @@ access_command grant demo --target origin --url https://github.com/acme/widget.g
         self.assertIn("active policy was not changed", result.stdout)
         self.assertIn("crowsl access apply demo", result.stdout)
         saved = state.load_configured("demo")
-        self.assertEqual(saved["operations"]["git.fetch"]["origin"], ["refs/heads/main"])
-        self.assertEqual(saved["operations"]["git.push"]["origin"], ["refs/heads/release"])
+        self.assertEqual(saved["operations"]["git.fetch"], ["origin"])
+        self.assertEqual(saved["operations"]["git.push"], ["origin"])
         self.assertFalse((self.root / "active/demo.json").exists())
 
     def test_crowsl_disable_revokes_active_grants_without_restart_or_credential_removal(self):
@@ -259,6 +261,7 @@ access_command grant demo --target origin --url https://github.com/acme/widget.g
 KIT_DIR={str(ROOT)!r}
 STATE_DIR={str(self.root.parent)!r}
 source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/access_service.sh"
 source "$KIT_DIR/lib/access_cli.sh"
 load_instance() {{ INSTANCE_NETWORK=restricted; }}
 service_action() {{ printf called > {str(self.root.parent / "service-action-called")!r}; }}
@@ -276,7 +279,7 @@ access_command disable demo
         self.assertFalse((self.root.parent / "systemctl-called").exists())
         configured_policy = state.load_configured("demo")
         active_policy = state.load_active("demo", trusted_network_profile="restricted")
-        disabled = {"version": 1, "instance": "demo", "enabled": False,
+        disabled = {"version": 2, "instance": "demo", "enabled": False,
                     "targets": {}, "operations": {}}
         self.assertEqual(configured_policy, disabled)
         self.assertFalse(active_policy["enabled"])
@@ -293,6 +296,7 @@ access_command disable demo
 KIT_DIR={str(ROOT)!r}
 STATE_DIR={str(self.root.parent)!r}
 source "$KIT_DIR/lib/common.sh"
+source "$KIT_DIR/lib/access_service.sh"
 source "$KIT_DIR/lib/access_cli.sh"
 load_instance() {{ INSTANCE_NETWORK=restricted; }}
 service_name() {{ printf 'crowsl-%s.service\\n' "$1"; }}

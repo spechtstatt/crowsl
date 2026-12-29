@@ -13,11 +13,11 @@ import access_state
 
 def configured(**changes):
     value = {
-        'version': 1,
+        'version': 2,
         'instance': 'dev',
         'enabled': True,
         'targets': {'origin': 'https://github.com/acme/widget.git'},
-        'operations': {'git.fetch': {'origin': ['refs/heads/main']}},
+        'operations': {'git.fetch': ['origin']},
     }
     value.update(changes)
     return value
@@ -27,9 +27,9 @@ def _concurrent_state_worker(root, barrier, index):
     state = access_state.AccessState(root)
     barrier.wait(timeout=15)
     for iteration in range(8):
-        ref = 'refs/heads/main' if (index + iteration) % 2 == 0 else 'refs/heads/release/v2'
         if index % 2 == 0:
-            state.configure('dev', configured(operations={'git.fetch': {'origin': [ref]}}))
+            operation = 'git.fetch' if (index + iteration) % 2 == 0 else 'git.push'
+            state.configure('dev', configured(operations={operation: ['origin']}))
         else:
             state.apply_configured('dev', trusted_network_profile='restricted')
 
@@ -63,9 +63,7 @@ class AccessStateTests(unittest.TestCase):
         active = self.state.apply_configured('dev', trusted_network_profile='restricted')
         path = self.root / 'active/dev.json'
         before = path.read_bytes()
-        self.state.configure('dev', configured(operations={
-            'git.fetch': {'origin': ['refs/heads/release/v2']},
-        }))
+        self.state.configure('dev', configured(operations={'git.push': ['origin']}))
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.state.load_active('dev', trusted_network_profile='restricted'), active)
 
@@ -81,7 +79,7 @@ class AccessStateTests(unittest.TestCase):
         self.state.configure('dev', desired)
         active = self.state.apply_configured('dev', trusted_network_profile='offline')
         self.assertEqual(active, {
-            'version': 1,
+            'version': 2,
             'instance': 'dev',
             'enabled': False,
             'network': 'offline',
@@ -99,7 +97,7 @@ class AccessStateTests(unittest.TestCase):
         self.state.apply_configured('dev', trusted_network_profile='restricted')
         revoked = self.state.invalidate_active('dev')
         self.assertEqual(revoked, {
-            'version': 1,
+            'version': 2,
             'instance': 'dev',
             'enabled': False,
             'network': 'offline',
@@ -122,7 +120,7 @@ class AccessStateTests(unittest.TestCase):
         path = self.root / 'configured/dev.json'
         before = path.read_bytes()
         with self.assertRaises(access_state.AccessStateError):
-            self.state.configure('dev', configured(operations={'git.fetch': {'origin': ['*']}}))
+            self.state.configure('dev', configured(operations={'git.fetch': ['*']}))
         self.assertEqual(path.read_bytes(), before)
 
     def test_corrupt_configured_or_active_state_is_not_silently_overwritten(self):
@@ -182,9 +180,10 @@ class AccessStateTests(unittest.TestCase):
             self.assertEqual(process.exitcode, 0)
         configured_result = self.state.load_configured('dev')
         active_result = self.state.load_active('dev', trusted_network_profile='restricted')
-        allowed_refs = {'refs/heads/main', 'refs/heads/release/v2'}
-        self.assertIn(configured_result['operations']['git.fetch']['origin'][0], allowed_refs)
-        self.assertIn(active_result['operations']['git.fetch']['origin'][0], allowed_refs)
+        self.assertIn(configured_result['operations'],
+                      ({'git.fetch': ['origin']}, {'git.push': ['origin']}))
+        self.assertIn(active_result['operations'],
+                      ({'git.fetch': ['origin']}, {'git.push': ['origin']}))
 
     def test_duplicate_json_keys_and_oversized_state_are_rejected(self):
         self.state.configure('dev', configured())

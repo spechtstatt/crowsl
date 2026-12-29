@@ -60,7 +60,7 @@ class AccessBroker:
                  *, client_timeout: float = 5.0):
         try:
             access_policy.compile_policy({
-                "version": 1, "instance": instance, "enabled": False,
+                "version": 2, "instance": instance, "enabled": False,
                 "network": "restricted", "targets": {}, "operations": {},
             }, trusted_network_profile="restricted")
         except access_policy.PolicyError as exc:

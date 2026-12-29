@@ -27,12 +27,11 @@ class BrokerFixture(unittest.TestCase):
         self.runtime.mkdir(mode=0o700)
         self.state = access_state.AccessState(root / 'state')
         self.state.configure('dev', {
-            'version': 1,
+            'version': 2,
             'instance': 'dev',
             'enabled': True,
             'targets': {'origin': 'https://github.com/acme/widget.git'},
-            'operations': {'git.fetch': {'origin': ['refs/heads/main']},
-                           'git.push': {'origin': ['refs/heads/release/v2']}},
+            'operations': {'git.fetch': ['origin'], 'git.push': ['origin']},
         })
         self.state.apply_configured('dev', trusted_network_profile='restricted')
         self.calls = []
@@ -123,27 +122,28 @@ class BrokerFixture(unittest.TestCase):
         self.assertEqual(url, 'https://github.com/acme/widget.git')
         self.assertEqual(body, b'')
 
-    def test_fragmented_header_and_payload_stream_to_private_sink(self):
-        body = b'opaque bundle bytes\x00\n'
+    def test_fragmented_metadata_header_works_without_a_payload(self):
         response, _ = self.call(self.request(operation='git.push',
-                                             ref='refs/heads/release/v2',
-                                             payload=body), fragmented=True)
+                                             ref='refs/heads/release/v2'), fragmented=True)
         self.assertTrue(response['ok'])
-        self.assertEqual(self.calls[0][2], body)
+        self.assertEqual(self.calls[0][2], b'')
 
-    def test_ungranted_operation_target_and_ref_never_call_handler(self):
+    def test_ungranted_operation_and_target_never_call_handler(self):
         for operation, target, ref in (
-            ('git.fetch', 'origin', 'refs/heads/private'),
-            ('git.push', 'origin', 'refs/heads/main'),
+            ('git.delete', 'origin', 'refs/heads/main'),
             ('git.fetch', 'missing', 'refs/heads/main'),
         ):
             with self.subTest(operation=operation, target=target, ref=ref):
-                payload = b'x' if operation == 'git.push' else b''
                 response, _ = self.call(self.request(operation=operation, target=target,
-                                                     ref=ref, payload=payload))
+                                                     ref=ref))
                 self.assertFalse(response['ok'])
-                self.assertEqual(response['error']['code'], 'access_denied')
+                self.assertIn(response['error']['code'], ('access_denied', 'invalid_request'))
         self.assertEqual(self.calls, [])
+
+    def test_provider_controls_which_branches_succeed(self):
+        response, _ = self.call(self.request(ref='refs/heads/private'))
+        self.assertTrue(response['ok'])
+        self.assertEqual(self.calls[0][0]['ref'], 'refs/heads/private')
 
     def test_trusted_instance_mismatch_denies_before_handler(self):
         path = self.state.root / 'active/dev.json'
@@ -253,9 +253,9 @@ class AccessServiceProfileTests(unittest.TestCase):
             self.state.root.chmod(0o700)
             directory.chmod(0o700)
         snapshot = access_policy.compile_policy({
-            'version': 1, 'instance': 'dev', 'enabled': True, 'network': profile,
+            'version': 2, 'instance': 'dev', 'enabled': True, 'network': profile,
             'targets': {'origin': 'https://github.com/acme/widget.git'},
-            'operations': {'git.fetch': {'origin': ['refs/heads/main']}},
+            'operations': {'git.fetch': ['origin']},
         }, trusted_network_profile=profile)
         path = directory / 'dev.json'
         path.write_text(json.dumps(snapshot), encoding='utf-8')

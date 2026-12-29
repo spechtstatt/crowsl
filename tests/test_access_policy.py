@@ -9,15 +9,12 @@ import access_policy
 
 def policy(**changes):
     value = {
-        'version': 1,
+        'version': 2,
         'instance': 'dev',
         'enabled': True,
         'network': 'restricted',
         'targets': {'origin': 'https://github.com/acme/widget.git'},
-        'operations': {
-            'git.fetch': {'origin': ['refs/heads/main']},
-            'git.push': {'origin': ['refs/heads/feature-one']},
-        },
+        'operations': {'git.fetch': ['origin'], 'git.push': ['origin']},
     }
     value.update(changes)
     return value
@@ -32,13 +29,18 @@ class AccessPolicyTests(unittest.TestCase):
         with self.assertRaises(access_policy.PolicyError):
             self.compile(value, network)
 
-    def test_compiles_explicit_active_grants_and_returns_new_data(self):
+    def test_compiles_explicit_target_tool_grants(self):
         source = policy(targets={'origin': 'HTTPS://GITHUB.COM:443/acme/widget.git'})
         compiled = self.compile(source)
         self.assertEqual(compiled['targets'], {'origin': 'https://github.com/acme/widget.git'})
         self.assertEqual(compiled['operations'], source['operations'])
+        self.assertEqual(compiled['version'], 2)
         self.assertIsNot(compiled, source)
-        self.assertEqual(source['targets']['origin'], 'HTTPS://GITHUB.COM:443/acme/widget.git')
+
+    def test_old_branch_scoped_policy_is_not_silently_expanded(self):
+        self.reject(policy(version=1, operations={
+            'git.fetch': {'origin': ['refs/heads/main']},
+        }))
 
     def test_disabled_default_deny_policy_has_no_grants(self):
         result = self.compile(policy(enabled=False, targets={}, operations={}))
@@ -74,84 +76,41 @@ class AccessPolicyTests(unittest.TestCase):
         self.reject(policy(enabled=1))
         self.reject(policy(operations=[]))
 
-    def test_only_named_git_operations_and_exact_grant_keys_are_allowed(self):
-        self.reject(policy(operations={'git.clone': {'origin': ['refs/heads/main']}}))
-        self.reject(policy(operations={'git.fetch': {'origin': []}}))
-        self.reject(policy(operations={'git.fetch': {'origin': ['refs/heads/main'], 'other': []}}))
-
-    def test_grants_require_defined_unique_targets_and_refs(self):
-        self.reject(policy(operations={'git.fetch': {'missing': ['refs/heads/main']}}))
-        self.reject(policy(operations={'git.fetch': {'origin': ['refs/heads/main', 'refs/heads/main']}}))
+    def test_only_named_git_operations_and_target_lists_are_allowed(self):
+        for operations in (
+            {'git.clone': ['origin']},
+            {'git.fetch': []},
+            {'git.fetch': ['missing']},
+            {'git.fetch': ['origin', 'origin']},
+            {'git.fetch': 'origin'},
+            {'git.fetch': ['origin'], 'unknown': ['origin']},
+        ):
+            with self.subTest(operations=operations):
+                self.reject(policy(operations=operations))
         self.reject(policy(targets={'origin': 'https://github.com/acme/widget.git',
                                     'unused': 'https://github.com/acme/other.git'}))
 
-    def test_each_target_has_its_own_exact_ref_list(self):
+    def test_one_tool_operation_can_name_multiple_targets(self):
         source = policy(
             targets={'origin': 'https://github.com/acme/widget.git',
                      'mirror': 'https://git.example.org/acme/widget.git'},
-            operations={
-                'git.fetch': {'origin': ['refs/heads/main'],
-                              'mirror': ['refs/heads/stable', 'refs/heads/release/v1']},
-            },
+            operations={'git.fetch': ['origin', 'mirror']},
         )
-        compiled = self.compile(source)
-        self.assertEqual(compiled['operations']['git.fetch'], {
-            'origin': ['refs/heads/main'],
-            'mirror': ['refs/heads/stable', 'refs/heads/release/v1'],
-        })
+        self.assertEqual(self.compile(source)['operations']['git.fetch'], ['origin', 'mirror'])
 
     def test_urls_reject_non_https_credentials_ports_queries_fragments_and_unsafe_hosts(self):
         invalid = [
-            'http://github.com/acme/widget',
-            'https://user@github.com/acme/widget',
-            'https://user:secret@github.com/acme/widget',
-            'https://github.com:444/acme/widget',
-            'https://github.com/acme/widget?redirect=elsewhere',
-            'https://github.com/acme/widget#fragment',
-            'https://localhost/acme/widget',
-            'https://git.local/acme/widget',
-            'https://127.0.0.1/acme/widget',
-            'https://[::1]/acme/widget',
-            'https://github.com/acme/%2e%2e/other',
-            'https://github.com/acme\\other/widget',
-            'https://github.com/acme/../widget',
-            'https://github.com/acme//widget',
-            'https://github.com/',
+            'http://github.com/acme/widget', 'https://user@github.com/acme/widget',
+            'https://user:secret@github.com/acme/widget', 'https://github.com:444/acme/widget',
+            'https://github.com/acme/widget?redirect=elsewhere', 'https://github.com/acme/widget#fragment',
+            'https://localhost/acme/widget', 'https://git.local/acme/widget',
+            'https://127.0.0.1/acme/widget', 'https://[::1]/acme/widget',
+            'https://github.com/acme/%2e%2e/other', 'https://github.com/acme\\other/widget',
+            'https://github.com/acme/../widget', 'https://github.com/acme//widget', 'https://github.com/',
         ]
         for url in invalid:
             with self.subTest(url=url):
                 self.reject(policy(targets={'origin': url}))
-
-    def test_refs_are_exact_branch_names_not_wildcards_or_refspecs(self):
-        invalid = [
-            'main',
-            'refs/tags/v1',
-            'refs/heads/*',
-            'refs/heads/main*',
-            'refs/heads/main:other',
-            'refs/heads/../other',
-            'refs/heads/.hidden',
-            'refs/heads/trailing.',
-            'refs/heads/name.lock',
-            'refs/heads/a//b',
-            'refs/heads/name?other',
-            'refs/heads/name[other',
-            'refs/heads/name\\other',
-            'refs/heads/name@{upstream}',
-            'refs/heads/name\nother',
-        ]
-        for ref in invalid:
-            with self.subTest(ref=ref):
-                grant = {'git.fetch': {'origin': [ref]}}
-                self.reject(policy(operations=grant))
-
-    def test_refs_are_ascii_and_at_most_1024_bytes(self):
-        prefix = 'refs/heads/'
-        at_limit = prefix + 'a' * (1024 - len(prefix))
-        compiled = self.compile(policy(operations={'git.fetch': {'origin': [at_limit]}}))
-        self.assertEqual(compiled['operations']['git.fetch']['origin'], [at_limit])
-        self.reject(policy(operations={'git.fetch': {'origin': [at_limit + 'a']}}))
-        self.reject(policy(operations={'git.fetch': {'origin': ['refs/heads/café']}}))
 
     def test_nested_objects_are_not_mutated(self):
         source = policy()
@@ -159,54 +118,46 @@ class AccessPolicyTests(unittest.TestCase):
         self.compile(source)
         self.assertEqual(source, before)
 
-    def test_authorize_returns_url_for_exact_trusted_grant(self):
+    def test_authorize_allows_provider_controlled_refs_for_granted_tool_target(self):
         active = self.compile()
-        self.assertEqual(access_policy.authorize(
-            active, trusted_instance='dev', trusted_network_profile='restricted',
-            operation='git.fetch', target='origin', ref='refs/heads/main'),
-            'https://github.com/acme/widget.git')
+        for ref in ('refs/heads/main', 'refs/heads/release/v2'):
+            self.assertEqual(access_policy.authorize(
+                active, trusted_instance='dev', trusted_network_profile='restricted',
+                operation='git.fetch', target='origin', ref=ref),
+                'https://github.com/acme/widget.git')
+        for ref in ('refs/tags/v1', 'refs/heads/../bad', 'main'):
+            with self.subTest(ref=ref), self.assertRaises(access_policy.PolicyError):
+                access_policy.authorize(active, trusted_instance='dev',
+                                        trusted_network_profile='restricted',
+                                        operation='git.fetch', target='origin', ref=ref)
 
-    def test_authorize_rejects_cross_instance_and_wrong_network_profile(self):
+    def test_authorize_rejects_cross_instance_network_and_ungranted_tool_target(self):
         active = self.compile()
-        with self.assertRaises(access_policy.PolicyError):
-            access_policy.authorize(active, trusted_instance='other',
-                                    trusted_network_profile='restricted',
-                                    operation='git.fetch', target='origin',
-                                    ref='refs/heads/main')
-        with self.assertRaises(access_policy.PolicyError):
-            access_policy.authorize(active, trusted_instance='dev',
-                                    trusted_network_profile='offline',
-                                    operation='git.fetch', target='origin',
-                                    ref='refs/heads/main')
-
-    def test_authorize_rejects_ungranted_operation_target_and_ref(self):
-        active = self.compile()
-        for operation, target, ref in (
-            ('git.clone', 'origin', 'refs/heads/main'),
-            ('git.push', 'origin', 'refs/heads/main'),
-            ('git.fetch', 'mirror', 'refs/heads/main'),
-            ('git.fetch', 'origin', 'refs/heads/private'),
+        for instance, network, operation, target in (
+            ('other', 'restricted', 'git.fetch', 'origin'),
+            ('dev', 'offline', 'git.fetch', 'origin'),
+            ('dev', 'restricted', 'git.delete', 'origin'),
+            ('dev', 'restricted', 'git.fetch', 'mirror'),
         ):
-            with self.subTest(operation=operation, target=target, ref=ref):
+            with self.subTest(instance=instance, network=network, operation=operation, target=target):
                 with self.assertRaises(access_policy.PolicyError):
-                    access_policy.authorize(active, trusted_instance='dev',
-                                            trusted_network_profile='restricted',
-                                            operation=operation, target=target, ref=ref)
+                    access_policy.authorize(active, trusted_instance=instance,
+                                            trusted_network_profile=network,
+                                            operation=operation, target=target,
+                                            ref='refs/heads/main')
 
     def test_authorize_rejects_disabled_or_offline_snapshot(self):
         disabled = self.compile(policy(enabled=False, targets={}, operations={}))
         with self.assertRaises(access_policy.PolicyError):
             access_policy.authorize(disabled, trusted_instance='dev',
-                                    trusted_network_profile='restricted',
-                                    operation='git.fetch', target='origin',
-                                    ref='refs/heads/main')
+                                    trusted_network_profile='restricted', operation='git.fetch',
+                                    target='origin', ref='refs/heads/main')
         offline = self.compile(policy(enabled=False, network='offline', targets={}, operations={}),
                                network='offline')
         with self.assertRaises(access_policy.PolicyError):
             access_policy.authorize(offline, trusted_instance='dev',
-                                    trusted_network_profile='offline',
-                                    operation='git.fetch', target='origin',
-                                    ref='refs/heads/main')
+                                    trusted_network_profile='offline', operation='git.fetch',
+                                    target='origin', ref='refs/heads/main')
 
 
 if __name__ == '__main__':

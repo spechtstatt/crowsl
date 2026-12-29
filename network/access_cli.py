@@ -15,7 +15,6 @@ import tempfile
 
 import access_policy
 import access_state
-import access_policy
 
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,62}$")
 
@@ -60,31 +59,30 @@ def _private(path: Path, *, directory: bool = False) -> None:
 def _target_url(value: str) -> str:
     try:
         compiled = access_policy.compile_policy({
-            "version": 1, "instance": "credential", "enabled": True,
+            "version": 2, "instance": "credential", "enabled": True,
             "network": "restricted", "targets": {"target": value},
-            "operations": {"git.fetch": {"target": ["refs/heads/main"]}},
+            "operations": {"git.fetch": ["target"]},
         }, trusted_network_profile="restricted")
     except access_policy.PolicyError as exc:
         raise CliError(str(exc)) from exc
     return compiled["targets"]["target"]
 
 
-def _add_grant(root: Path, instance: str, target: str, url: str, branch: str,
+def _add_grant(root: Path, instance: str, target: str, url: str,
                *, fetch: bool, push: bool) -> dict:
-    """Merge an exact grant under the same per-instance lock used by configure."""
+    """Merge target-level tool grants under the configured policy lock."""
     target = _name(target)
     if not fetch and not push:
         raise CliError("grant at least one operation with --fetch or --push")
     url = _target_url(url)
-    ref = branch if branch.startswith("refs/heads/") else "refs/heads/" + branch
     operations = {}
     if fetch:
-        operations["git.fetch"] = {target: [ref]}
+        operations["git.fetch"] = [target]
     if push:
-        operations["git.push"] = {target: [ref]}
+        operations["git.push"] = [target]
     try:
         addition = access_policy.compile_policy({
-            "version": 1, "instance": instance, "enabled": True,
+            "version": 2, "instance": instance, "enabled": True,
             "network": "restricted", "targets": {target: url},
             "operations": operations,
         }, trusted_network_profile="restricted")
@@ -97,7 +95,7 @@ def _add_grant(root: Path, instance: str, target: str, url: str, branch: str,
         if configured_path.exists() or configured_path.is_symlink():
             configured = state.load_configured(instance)
         else:
-            configured = {"version": 1, "instance": instance, "enabled": False,
+            configured = {"version": 2, "instance": instance, "enabled": False,
                           "targets": {}, "operations": {}}
         existing_url = configured["targets"].get(target)
         if existing_url is not None and existing_url != addition["targets"][target]:
@@ -106,10 +104,9 @@ def _add_grant(root: Path, instance: str, target: str, url: str, branch: str,
         configured["enabled"] = True
         configured["targets"][target] = addition["targets"][target]
         for operation, targets in addition["operations"].items():
-            refs = configured["operations"].setdefault(operation, {}).setdefault(target, [])
-            for value in targets[target]:
-                if value not in refs:
-                    refs.append(value)
+            granted_targets = configured["operations"].setdefault(operation, [])
+            if target not in granted_targets:
+                granted_targets.append(target)
         try:
             compiled = access_policy.compile_policy({**configured, "network": "restricted"},
                                                     trusted_network_profile="restricted")
@@ -218,11 +215,10 @@ def main(argv: list[str] | None = None) -> int:
     configure = sub.add_parser("configure", help="save policy intent without applying it")
     configure.add_argument("instance")
     configure.add_argument("--file", required=True, type=Path)
-    grant = sub.add_parser("grant", help="add an exact branch grant without replacing saved grants")
+    grant = sub.add_parser("grant", help="add target tool access without replacing other grants")
     grant.add_argument("instance")
     grant.add_argument("--target", required=True)
     grant.add_argument("--url", required=True, help="exact HTTPS repository URL")
-    grant.add_argument("--branch", required=True)
     grant.add_argument("--fetch", action="store_true")
     grant.add_argument("--push", action="store_true")
     apply = sub.add_parser("apply", help="apply saved policy for a trusted network profile")
@@ -246,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
             result = access_state.AccessState(args.root).configure(args.instance, document)
             print(f"Configured access policy for {result['instance']}; active policy was not changed.")
         elif args.command == "grant":
-            result = _add_grant(args.root, args.instance, args.target, args.url, args.branch,
+            result = _add_grant(args.root, args.instance, args.target, args.url,
                                 fetch=args.fetch, push=args.push)
             print(f"Added grant to configured access policy for {result['instance']}; active policy was not changed.")
         elif args.command == "show":

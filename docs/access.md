@@ -1,9 +1,9 @@
 # External Git access
 
 CroWSL's WSL-side access service is **experimental**. Git fetch and push are performed by the
-service against the workspace saved for the selected instance. The agent sends only a named
-target and exact branch ref; no repository path, Git bundle, or token crosses the socket.
-Gitea and live provider operations still need end-to-end validation.
+service against the workspace saved for the selected instance. The agent sends a named target,
+operation and branch ref; no repository path, Git bundle or token crosses the socket. GitHub,
+Gitea and live provider operations still need end-to-end validation for this service design.
 
 The design is opt-in and separate from the instance's network profile. Access is disabled
 until you explicitly save and apply grants. Ordinary starts and upgrades do not add grants.
@@ -18,22 +18,23 @@ metadata directory for remote operations. The temporary directory shares the sel
 object store; fetched Git packs and an incoming ref are promoted into that checkout. Repository
 hooks and repository Git configuration are not used by the credentialed remote operation.
 
-## Configure exact grants
+## Configure tool access
 
 Access grants require an online restricted network profile; `offline` and `unrestricted`
-instances are not eligible. Configure a named HTTPS repository and exact branch:
+instances are not eligible. Configure a named HTTPS repository and choose which Git operations
+the service may perform against it:
 
 ```bash
 crowsl access configure dev \
   --target origin \
   --url https://github.com/acme/widget.git \
-  --branch main \
   --fetch
 ```
 
-Add `--push` only when that target and branch should also be pushable. The branch is stored
-as an exact `refs/heads/...` ref. Wildcards and tag refs are not supported. Each operation
-is granted separately. The repository URL must be an HTTPS URL with a DNS hostname, the
+Add `--push` only when the target should also be pushable. CroWSL does not grant individual
+branches or repositories within the configured URL; the provider token's permissions decide
+which refs and repository actions succeed. The service accepts exact `refs/heads/...` refs per
+request and rejects tags. The repository URL must be an HTTPS URL with a DNS hostname, the
 default HTTPS port (443), and a repository path; credentials and URL query strings are not
 accepted in the URL. The worker does not follow HTTP redirects, so use the canonical URL.
 Gitea instances on other ports or requiring redirects are not supported by this implementation.
@@ -41,13 +42,12 @@ Gitea instances on other ports or requiring redirects are not supported by this 
 `configure` saves intent without changing active policy. If a configured policy already
 exists, CroWSL asks before replacing all its saved grants. In scripts, pass `--yes` to
 confirm replacement. To add a grant while preserving the other configured targets and
-branches, use `grant`:
+operations, use `grant`:
 
 ```bash
 crowsl access grant dev \
   --target origin \
   --url https://github.com/acme/widget.git \
-  --branch release \
   --fetch --push
 ```
 
@@ -55,6 +55,9 @@ At least one operation is required. The exact target URL must match any existing
 that target; use `configure` when intentionally replacing all saved grants. `grant` changes
 configured intent only, so apply it separately. The read, merge, and write use the same
 per-instance lock as other access state changes, preserving concurrent grants.
+
+Previously saved branch-scoped policies are not widened automatically. Reconfigure and apply
+them explicitly to adopt target-level tool permissions; credentials remain stored.
 
 Inspect saved and active policy separately:
 
@@ -109,10 +112,9 @@ crowsl access credential remove origin
 ```
 
 The list command prints target names only. Credentials are bound to the exact configured
-URL. Authenticated private GitHub fetch/push was verified on 2026-12-25 in the disposable
-`crowsl-git-poc-296fd415` distro at host source commit `4214af6`, using a uniquely tagged
-derived Pi image and an exact temporary branch that was removed after verification. This does
-not validate provider login or other repository hosts.
+URL. Earlier experimental Podman-worker evidence does not validate this shared workspace
+service. It still needs an end-to-end GitHub/Gitea fetch and push test in a disposable WSL
+distribution.
 
 ## Git client behavior and limits
 
@@ -123,9 +125,10 @@ crowsl-access fetch origin refs/heads/main
 crowsl-access push origin refs/heads/main --expected-old OBJECT_ID
 ```
 
-Each request must match an explicitly granted operation, target and exact branch ref.
+Each request must match an explicitly granted operation and target. The request names one exact
+branch ref; CroWSL does not maintain a separate branch access list.
 Fetch imports into `refs/crowsl/incoming/TARGET/BRANCH` so you can inspect
-the fetched branch before merging it yourself. Push is limited to the exact granted branch.
+the fetched branch before merging it yourself. Push uses the target token's provider permissions.
 The client sends metadata only through a dedicated per-instance Unix socket. The service reads
 and updates the saved workspace directly, so large repository history does not have a socket
 bundle-size ceiling. The client does not provide a general shell, arbitrary HTTP request,

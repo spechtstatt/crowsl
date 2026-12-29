@@ -55,7 +55,7 @@ def _valid_instance(instance: str) -> str:
     # any path component from the caller as a filesystem path.
     try:
         access_policy.compile_policy({
-            "version": 1,
+            "version": 2,
             "instance": instance,
             "enabled": False,
             "network": "restricted",
@@ -255,7 +255,7 @@ class AccessState:
                 except access_policy.PolicyError as exc:
                     raise AccessStateError(str(exc)) from exc
             if trusted_network_profile == "offline":
-                source = {"version": 1, "instance": instance, "enabled": False,
+                source = {"version": 2, "instance": instance, "enabled": False,
                           "network": "offline", "targets": {}, "operations": {}}
             else:
                 source = {**configured, "network": trusted_network_profile}
@@ -275,7 +275,7 @@ class AccessState:
         and require a separate explicit apply to become active again.
         """
         instance = _valid_instance(instance)
-        disabled = {"version": 1, "instance": instance, "enabled": False,
+        disabled = {"version": 2, "instance": instance, "enabled": False,
                     "network": "offline", "targets": {}, "operations": {}}
         active_path = self.root / "active" / f"{instance}.json"
         try:

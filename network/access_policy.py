@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Validate and compile an active, instance-scoped access policy.
+"""Validate and compile an active, instance-scoped tool access policy.
 
 This module is pure: it does not persist or activate policies, contact targets,
 resolve DNS, or execute Git. The caller must supply the instance network profile
 from trusted CroWSL state and enforce target address and execution boundaries.
 
-Each operation maps each named target to its own list of allowed exact refs, so
-one repository's branch grants cannot expand another repository's grants.
+Each operation explicitly names the configured targets it may use. Git refs are
+validated as request data but branch permissions remain the provider's concern.
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ def compile_policy(document: object, *, trusted_network_profile: str) -> dict:
     that should survive offline mode belong in a separate, unapplied config layer.
     """
     policy = _keys(document, {"version", "instance", "enabled", "network", "targets", "operations"}, "Policy")
-    if type(policy["version"]) is not int or policy["version"] != 1:
+    if type(policy["version"]) is not int or policy["version"] != 2:
         _fail("Unsupported access policy version")
     instance = _name(policy["instance"], "instance")
     if type(policy["enabled"]) is not bool:
@@ -145,28 +145,23 @@ def compile_policy(document: object, *, trusted_network_profile: str) -> dict:
     unknown_operations = set(operations_raw) - set(OPERATIONS)
     if unknown_operations:
         _fail(f"Unsupported operation(s): {', '.join(sorted(map(str, unknown_operations)))}")
-    operations: dict[str, dict[str, list[str]]] = {}
+    operations: dict[str, list[str]] = {}
     used_targets: set[str] = set()
-    for operation in OPERATIONS:
-        if operation not in operations_raw:
-            continue
-        grant = operations_raw[operation]
-        if not isinstance(grant, dict) or not grant:
-            _fail(f"Grant {operation} must map at least one target to exact branch refs")
-        target_grants: dict[str, list[str]] = {}
-        for target_name, refs in grant.items():
+    for operation, target_names in operations_raw.items():
+        if operation not in OPERATIONS:
+            _fail(f"Unsupported operation: {operation}")
+        if not isinstance(target_names, list) or not target_names:
+            _fail(f"Grant {operation} must name at least one target")
+        if any(not isinstance(item, str) for item in target_names):
+            _fail(f"Grant {operation} targets must be strings")
+        if len(set(target_names)) != len(target_names):
+            _fail(f"Grant {operation} contains duplicate targets")
+        for target_name in target_names:
             _name(target_name, "target")
             if target_name not in targets:
                 _fail(f"Grant {operation} names an undefined target")
-            if not isinstance(refs, list) or not refs:
-                _fail(f"Grant {operation} target {target_name} must name exact branch refs")
-            if any(not isinstance(item, str) for item in refs):
-                _fail(f"Grant {operation} target {target_name} refs must be strings")
-            if len(set(refs)) != len(refs):
-                _fail(f"Grant {operation} target {target_name} contains duplicate refs")
-            target_grants[target_name] = [_ref(item) for item in refs]
-        operations[operation] = target_grants
-        used_targets.update(target_grant for target_grant in grant)
+        operations[operation] = list(target_names)
+        used_targets.update(target_names)
     if set(targets) != used_targets:
         _fail("Every target must be referenced by an explicit operation grant")
     if profile == "offline" and (policy["enabled"] or targets or operations):
@@ -176,7 +171,7 @@ def compile_policy(document: object, *, trusted_network_profile: str) -> dict:
     if not policy["enabled"] and (targets or operations):
         _fail("A disabled active access policy must contain no targets or grants")
     return {
-        "version": 1,
+        "version": 2,
         "instance": instance,
         "enabled": policy["enabled"],
         "network": profile,
@@ -207,7 +202,8 @@ def authorize(snapshot: object, *, trusted_instance: str,
         _fail("Operation is not granted")
     if not isinstance(target, str) or not isinstance(ref, str):
         _fail("Target and ref must be strings")
+    _ref(ref)
     grants = compiled["operations"].get(operation, {})
-    if target not in grants or ref not in grants[target]:
-        _fail("Operation, target and ref are not granted")
+    if target not in grants:
+        _fail("Operation and target are not granted")
     return compiled["targets"][target]
