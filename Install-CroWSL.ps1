@@ -297,6 +297,7 @@ try {
     $checkArgs += @('--url', $url)
   }
 
+  Write-Host 'Testing HTTPS connectivity...'
   & wsl.exe -d $Distro -u root --exec @checkArgs
   $trustCheck = $LASTEXITCODE
 

@@ -12,6 +12,12 @@ MARKER = '# Keep the completion summary after all checks and staging cleanup.'
 
 
 class InstallerSummaryTests(unittest.TestCase):
+    def test_connectivity_progress_is_printed_before_the_first_probe(self):
+        installer = (ROOT / 'Install-CroWSL.ps1').read_text()
+        progress = installer.index("Write-Host 'Testing HTTPS connectivity...'")
+        probe = installer.index('& wsl.exe -d $Distro -u root --exec @checkArgs')
+        self.assertLess(progress, probe)
+
     def test_summary_follows_cleanup_and_version_is_captured_before_install(self):
         installer = (ROOT / 'Install-CroWSL.ps1').read_text()
         self.assertLess(installer.index("@('rm', '-rf', '--', $stage)"),
